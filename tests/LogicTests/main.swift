@@ -1,0 +1,154 @@
+import Foundation
+
+// Tests for Sources/BubbleLogic.swift. Run with: sh tests/run_logic_tests.sh
+var failures = 0
+func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+    if ok { print("PASS \(name)") } else { print("FAIL \(name) \(detail())"); failures += 1 }
+}
+func snap(_ id: String, _ state: String, _ since: Double, _ tool: String = "Bash", work: Double = 0) -> SessionSnapshot {
+    SessionSnapshot(id: id, state: state, since: since, workStart: work, tool: tool)
+}
+
+check("kindFromTool",
+      NeedKind(tool: "AskUserQuestion") == .question && NeedKind(tool: "Bash") == .permission && NeedKind(tool: "") == .permission)
+
+do {
+    let t = NeedTracker()
+    let r = t.update([snap("a", "waiting", 100)])
+    check("seedsWithoutEmitting", r.new.isEmpty && r.cleared.isEmpty, "\(r)")
+}
+
+do {
+    let t = NeedTracker()
+    _ = t.update([snap("a", "working", 100)])
+    let r1 = t.update([snap("a", "waiting", 105)])
+    check("emitsOnNewWait", r1.new == [NeedEvent(sessionId: "a", since: 105, kind: .permission)], "\(r1)")
+    let r2 = t.update([snap("a", "waiting", 105)])
+    check("noRepeatWhileWaiting", r2.new.isEmpty, "\(r2)")
+    _ = t.update([snap("a", "working", 110)])
+    let r3 = t.update([snap("a", "waiting", 120, "AskUserQuestion")])
+    check("newWaitBubblesAgain", r3.new == [NeedEvent(sessionId: "a", since: 120, kind: .question)], "\(r3)")
+    let r4 = t.update([snap("a", "working", 125)])
+    check("reportsCleared", r4.cleared == ["a"], "\(r4)")
+}
+
+do {
+    // The hook keeps `since` when waiting repeats, so a question followed by a permission prompt
+    // (or the reverse) in the same session only shows up as a change of tool.
+    let t = NeedTracker()
+    _ = t.update([snap("a", "working", 100)])
+    _ = t.update([snap("a", "waiting", 100, "AskUserQuestion")])
+    let r = t.update([snap("a", "waiting", 100, "")])
+    check("kindChangeBubblesAgain", r.new == [NeedEvent(sessionId: "a", since: 100, kind: .permission)], "\(r)")
+    let r2 = t.update([snap("a", "waiting", 100, "AskUserQuestion")])
+    check("kindChangeBackBubblesAgain", r2.new == [NeedEvent(sessionId: "a", since: 100, kind: .question)], "\(r2)")
+}
+
+do {
+    let t = NeedTracker()
+    _ = t.update([snap("b", "working", 0)])
+    _ = t.update([snap("b", "waiting", 1)])
+    let r = t.update([])
+    check("reportsClearedWhenGone", r.cleared == ["b"], "\(r)")
+}
+
+do {
+    let t = NeedTracker()
+    _ = t.update([])
+    let r = t.update([snap("a", "waiting", 1), snap("b", "waiting", 2)])
+    check("severalSessions", Set(r.new.map(\.sessionId)) == ["a", "b"] && r.new.count == 2, "\(r)")
+}
+
+check("headlines",
+      bubbleHeadline(kind: .permission, project: "landing-page") == "landing-page needs permission"
+      && bubbleHeadline(kind: .question, project: "landing-page") == "landing-page has a question")
+check("headlineFallsBackToClaude", bubbleHeadline(kind: .permission, project: "") == "Claude needs permission")
+
+// Which bubble to remove before showing one more: the oldest one that isn't already fading out.
+check("evictOldestWhenFull", oldestToEvict(closing: [false, false, false], max: 3) == 0)
+check("noEvictWithRoom", oldestToEvict(closing: [false], max: 3) == nil)
+check("fadingBubbleFreesItsSlot", oldestToEvict(closing: [true, false, false], max: 3) == nil)
+check("evictSkipsFading", oldestToEvict(closing: [true, false, false, false], max: 3) == 1)
+
+do {
+    // A session that vanishes and comes back waiting is a new request, even with the same `since`.
+    let t = NeedTracker()
+    _ = t.update([snap("a", "working", 1)])
+    _ = t.update([snap("a", "waiting", 5)])
+    _ = t.update([])
+    let r = t.update([snap("a", "waiting", 5)])
+    check("reappearBubblesAgain", r.new.count == 1, "\(r)")
+}
+
+do {
+    // Abandoned-session cleanup removes all three of the session's files.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("tbc-\(UUID().uuidString)")
+    for d in ["sessions", "meta", "notes"] {
+        try! FileManager.default.createDirectory(at: root.appendingPathComponent(d), withIntermediateDirectories: true)
+        try! "x".write(to: root.appendingPathComponent("\(d)/s1"), atomically: true, encoding: .utf8)
+        try! "x".write(to: root.appendingPathComponent("\(d)/s2"), atomically: true, encoding: .utf8)
+    }
+    removeSessionFiles(root: root, id: "s1")
+    let left = ["sessions", "meta", "notes"].flatMap { d in
+        ((try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(d).path)) ?? []).map { "\(d)/\($0)" }
+    }.sorted()
+    check("cleanupRemovesAllFiles", left == ["meta/s2", "notes/s2", "sessions/s2"], "\(left)")
+    try? FileManager.default.removeItem(at: root)
+}
+
+// Finished turns: a bubble only when the turn took 20 s or more.
+do {
+    let t = NeedTracker()
+    _ = t.update([snap("a", "working", 100, work: 100)])
+    let r = t.update([snap("a", "done", 130, work: 100)])
+    check("doneBubblesAfterLongTurn", r.new == [NeedEvent(sessionId: "a", since: 130, kind: .done, duration: 30)], "\(r)")
+    let r2 = t.update([snap("a", "done", 130, work: 100)])
+    check("doneNoRepeat", r2.new.isEmpty, "\(r2)")
+    let r3 = t.update([snap("a", "working", 140, work: 140)])
+    check("doneClearedOnNextPrompt", r3.cleared == ["a"], "\(r3)")
+    let r4 = t.update([snap("a", "done", 150, work: 140)])
+    check("doneSkipsShortTurn", r4.new.isEmpty, "\(r4)")
+}
+do {
+    let t = NeedTracker()
+    let r = t.update([snap("a", "done", 500, work: 100)])
+    check("doneNotReplayedAtLaunch", r.new.isEmpty, "\(r)")
+}
+check("formatDuration", formatDuration(252) == "4m 12s" && formatDuration(30) == "30s" && formatDuration(3700) == "1h 1m")
+check("doneHeadline",
+      bubbleHeadline(kind: .done, project: "landing-page", duration: 252) == "landing-page done · 4m 12s"
+      && bubbleHeadline(kind: .done, project: "", duration: 30) == "Claude done · 30s")
+check("doneDetailFallback",
+      bubbleDetail(kind: .done, note: "") == "Waiting for your next instruction"
+      && bubbleDetail(kind: .done, note: "Added it") == "Added it"
+      && bubbleDetail(kind: .question, note: "") == "")
+
+// Pixel bubble copy and typewriter timing.
+check("copyQuestion", bubbleCopy(kind: .question, project: "landing-page")
+      == BubbleCopy(tag: "QUESTION", opener: "Psst!", project: "landing-page", rest: "has a question for you"))
+check("copyPermission", bubbleCopy(kind: .permission, project: "api-server")
+      == BubbleCopy(tag: "NEEDS YOUR OK", opener: "Hey!", project: "api-server", rest: "wants to run something"))
+check("copyDone", bubbleCopy(kind: .done, project: "landing-page", duration: 252)
+      == BubbleCopy(tag: "DONE · 4m 12s", opener: "Ta-da!", project: "landing-page", rest: "is finished"))
+check("copyFallsBackToClaude", bubbleCopy(kind: .question, project: "").project == "Claude")
+check("typedCountBeforeDelay", typedCount(length: 40, elapsed: 0.2) == 0)
+check("typedCountMidway", typedCount(length: 40, elapsed: 0.3 + 0.22 + 0.001) == 10)
+check("typedCountClamps", typedCount(length: 40, elapsed: 60) == 40)
+
+// Stack layout (screen coordinates, y up). Sizes newest first: full size and box height.
+do {
+    let sizes = [BubbleSize(width: 312, height: 140, box: 124), BubbleSize(width: 312, height: 160, box: 144), BubbleSize(width: 312, height: 120, box: 104)]
+    let c = stackLayout(sizes, minX: 700, top: 870, expanded: false, tailH: 12, shadow: 4, gap: 6, hasTail: true)
+    check("collapsedFront", c[0] == StackSlot(frame: CGRect(x: 700, y: 730, width: 312, height: 140), tucked: false, tail: true), "\(c[0])")
+    check("collapsedTucked1", c[1] == StackSlot(frame: CGRect(x: 708, y: 722, width: 296, height: 128), tucked: true, tail: false), "\(c[1])")
+    check("collapsedTucked2", c[2] == StackSlot(frame: CGRect(x: 716, y: 714, width: 280, height: 128), tucked: true, tail: false), "\(c[2])")
+    let e = stackLayout(sizes, minX: 700, top: 870, expanded: true, tailH: 12, shadow: 4, gap: 6, hasTail: true)
+    check("expandedFirst", e[0] == StackSlot(frame: CGRect(x: 700, y: 730, width: 312, height: 140), tucked: false, tail: true), "\(e[0])")
+    // next top = 730 + 4 - 6 = 728; trimmed by the tail area: y = 728 - 160 + 12 = 580
+    check("expandedSecond", e[1] == StackSlot(frame: CGRect(x: 700, y: 580, width: 312, height: 160), tucked: false, tail: false), "\(e[1])")
+    check("expandedThird", e[2].frame.origin.y == 580 + 4 - 6 - 120 + 12 && !e[2].tucked, "\(e[2])")
+    let one = stackLayout([sizes[0]], minX: 700, top: 870, expanded: false, tailH: 12, shadow: 4, gap: 6, hasTail: false)
+    check("noTailWithoutIcon", one.count == 1 && !one[0].tail)
+}
+
+exit(failures == 0 ? 0 : 1)

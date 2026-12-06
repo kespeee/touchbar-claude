@@ -5,3 +5,8 @@ build/
 *.mov
 
 .DS_Store
+
+# Local agent workspaces and worktrees
+.superpowers/
+.worktrees/
+.claude/worktrees/

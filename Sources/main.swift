@@ -55,12 +55,15 @@ final class StatusModel {
     private var lastPoll = 0.0
     private var preview: (mood: Mood, until: Double)?
     var onMoodChange: ((Mood) -> Void)?
+    /// Called each time the session files were actually re-read (every ~0.4 s).
+    var onPoll: (() -> Void)?
 
     func tick() {
         let now = CACurrentMediaTime()
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
         sessions = Self.readSessions()
+        onPoll?()
         var m = computeMood()
         if let p = preview {
             if now < p.until { m = p.mood } else { preview = nil }
@@ -92,7 +95,7 @@ final class StatusModel {
             guard let s = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let parts = s.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 4).map(String.init)
             guard parts.count >= 4, let since = Double(parts[1]), let ws = Double(parts[2]), let up = Double(parts[3]) else { continue }
-            if now - up > 12 * 3600 { try? fm.removeItem(at: url); continue }   // abandoned session
+            if now - up > 12 * 3600 { removeSessionFiles(root: dir.deletingLastPathComponent(), id: f); continue }   // abandoned session
             out.append(Session(id: f, state: parts[0], since: since, workStart: ws, updated: up, tool: parts.count > 4 ? parts[4] : ""))
         }
         return out
@@ -156,23 +159,44 @@ final class StatusModel {
     // MARK: Jump to the session (tap)
 
     /// Brings the app running the focus session to the front (Terminal, iTerm, VS Code, Claude...).
-    func activateFocusApp() {
-        var target: NSRunningApplication?
-        if let sid = focusSession?.id {
-            let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
-            let lines = (try? String(contentsOf: meta, encoding: .utf8))?
-                .components(separatedBy: "\n") ?? []
-            // Walk up from the first ancestor still alive to the GUI app that owns it.
-            let pids = (lines.count > 3 ? lines[3] : "").split(separator: " ").compactMap { pid_t($0) }
-            if let live = pids.first(where: { kill($0, 0) == 0 }) { target = Self.guiApp(above: live) }
-            if target == nil, lines.count > 2, !lines[2].isEmpty {
-                target = NSRunningApplication.runningApplications(withBundleIdentifier: lines[2]).first
-            }
-        }
+    func activateFocusApp() { activate(sessionId: focusSession?.id) }
+
+    /// Brings the app running this session to the front; without session info, the Claude desktop app.
+    func activate(sessionId: String?) {
+        var target = sessionId.flatMap { hostApp(sessionId: $0) }
         if target == nil {   // no session info: fall back to the Claude desktop app if it's open
             target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").first
         }
         target?.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+    }
+
+    private func metaLines(_ sid: String) -> [String] {
+        let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
+        return (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n") ?? []
+    }
+
+    /// The GUI app hosting this session (Terminal, iTerm, VS Code, Claude...), if it can be found.
+    func hostApp(sessionId sid: String) -> NSRunningApplication? {
+        let lines = metaLines(sid)
+        // Walk up from the first ancestor still alive to the GUI app that owns it.
+        let pids = (lines.count > 3 ? lines[3] : "").split(separator: " ").compactMap { pid_t($0) }
+        if let live = pids.first(where: { kill($0, 0) == 0 }), let app = Self.guiApp(above: live) { return app }
+        if lines.count > 2, !lines[2].isEmpty {
+            return NSRunningApplication.runningApplications(withBundleIdentifier: lines[2]).first
+        }
+        return nil
+    }
+
+    /// Project name the hook recorded for this session, or "" if unknown.
+    func project(sessionId sid: String) -> String {
+        let lines = metaLines(sid)
+        return lines.count > 5 ? lines[4] : ""
+    }
+
+    /// The bubble's second line (permission message or question), or "" if none was recorded.
+    func note(sessionId sid: String) -> String {
+        let url = Self.dir.deletingLastPathComponent().appendingPathComponent("notes/\(sid)")
+        return ((try? String(contentsOf: url, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func guiApp(above pid: pid_t) -> NSRunningApplication? {
@@ -203,8 +227,13 @@ final class StatusModel {
             return Scene(mood: .idle, t: t, title: "Ready", subtitle: "Waiting for your prompt")
         case .waiting:
             let n = waiting.count
-            return Scene(mood: .waiting, t: t, title: "Needs you",
-                         subtitle: n > 1 ? "\(n) sessions are asking for permission" : "Claude is asking for permission")
+            let sub: String
+            if !isPreview, waiting.allSatisfy({ $0.tool == "AskUserQuestion" }) {
+                sub = n > 1 ? "\(n) sessions have questions" : "Claude has a question"
+            } else {
+                sub = n > 1 ? "\(n) sessions are asking for permission" : "Claude is asking for permission"
+            }
+            return Scene(mood: .waiting, t: t, title: "Needs you", subtitle: sub)
         case .working:
             let dots = String(repeating: ".", count: Int(t * 2.5) % 4)
             let w = working.sorted { $0.updated > $1.updated }
@@ -242,12 +271,7 @@ final class StatusModel {
         }
     }
 
-    static func duration(_ s: Double) -> String {
-        let s = Int(max(0, s))
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return "\(s / 60)m \(s % 60)s" }
-        return "\(s / 3600)h \(s % 3600 / 60)m"
-    }
+    static func duration(_ s: Double) -> String { formatDuration(s) }
 }
 
 // MARK: - Spinner verbs (the playful words Claude Code shows while it works)
@@ -331,6 +355,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     var statusItem: NSStatusItem!
     var timer: Timer?
     let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let tracker = NeedTracker()
+    var bubbles: BubbleController!
+
+    /// Pop a speech bubble under the menu bar mascot when a session asks a question or needs permission.
+    var showBubbles: Bool {
+        get { UserDefaults.standard.object(forKey: "showBubbles") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showBubbles") }
+    }
 
     /// Bring the bar back on every status change, Ready included. Closing it with ✕ (or Hide)
     /// still works: it stays closed until Claude's status next changes.
@@ -403,7 +435,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         PrivateTouchBar.setControlStripPresence(trayId, true)
         PrivateTouchBar.showCloseBox(false)   // no ✕: hide the bar from the menu bar icon instead
 
+        PixelFont.register()
         setupMenuBar()
+        bubbles = BubbleController(statusItem: statusItem)
+        model.onPoll = { [weak self] in self?.checkNeeds() }
 
         model.onMoodChange = { [weak self] m in
             guard let self, !self.steppedAside else { return }
@@ -416,11 +451,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         RunLoop.main.add(timer!, forMode: .common)
     }
 
+    private var lastIconDraw = 0.0
+    /// When the mascot last started its "I'm talking" hop (a bubble just appeared).
+    private var hopStart: Double?
+
     private func frame() {
         model.tick()
         checkScreenshot()
         fullView.needsDisplay = true
         trayView.needsDisplay = true
+        // The menu bar mascot animates too, at a gentler ~12 fps to keep the cost down.
+        let now = CACurrentMediaTime()
+        // While hopping, redraw at the full 30 fps so the steps read as deliberate, not as dropped frames.
+        let hopT = hopStart.map { now - $0 }
+        if let t = hopT, t > 0.7 { hopStart = nil }
+        if hopStart != nil || now - lastIconDraw >= 1.0 / 12 {
+            lastIconDraw = now
+            statusItem.button?.image = Self.menuIcon(model.scene(), hop: Self.hopOffset(hopT ?? 1))
+        }
     }
 
     @objc func showBar() { PrivateTouchBar.present(bar, trayId: trayId) }
@@ -443,7 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = Self.menuIcon()
+        statusItem.button?.image = Self.menuIcon(model.scene())
         let menu = NSMenu()
         menu.delegate = self
         statusLine.isEnabled = false
@@ -458,6 +506,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let auto = menu.addItem(withTitle: "Pop up when status changes", action: #selector(toggleAuto(_:)), keyEquivalent: "")
         auto.target = self
         auto.state = autoShow ? .on : .off
+        let bubbleItem = menu.addItem(withTitle: "Show bubbles", action: #selector(toggleBubbles(_:)), keyEquivalent: "")
+        bubbleItem.target = self
+        bubbleItem.state = showBubbles ? .on : .off
         menu.addItem(.separator())
         let previewMenu = NSMenu()
         for (title, m) in [("Idle", Mood.idle), ("Building", .working), ("Needs you", .waiting), ("Done + flag", .done)] {
@@ -477,6 +528,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
     }
 
+    @objc private func toggleBubbles(_ sender: NSMenuItem) {
+        showBubbles.toggle()
+        sender.state = showBubbles ? .on : .off
+    }
+
+    /// Bubbles for sessions that just started waiting on the user or finished a long turn;
+    /// early fade for ones that moved on.
+    private func checkNeeds() {
+        let snaps = model.sessions.map { SessionSnapshot(id: $0.id, state: $0.state, since: $0.since, workStart: $0.workStart, tool: $0.tool) }
+        let (new, cleared) = tracker.update(snaps)
+        cleared.forEach { bubbles?.dismiss(sessionId: $0) }
+        guard showBubbles, let bubbles else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        for e in new {
+            // Already looking at that session's app: no need to say anything.
+            if let host = model.hostApp(sessionId: e.sessionId), host.processIdentifier == front { continue }
+            let id = e.sessionId
+            bubbles.show(sessionId: id, kind: e.kind,
+                         copy: bubbleCopy(kind: e.kind, project: model.project(sessionId: id), duration: e.duration),
+                         detail: bubbleDetail(kind: e.kind, note: model.note(sessionId: id)),
+                         onClick: { [weak self] in self?.model.activate(sessionId: id) })
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { hopStart = CACurrentMediaTime() }
+        }
+    }
+
     @objc private func toggleAuto(_ sender: NSMenuItem) {
         autoShow.toggle()
         sender.state = autoShow ? .on : .off
@@ -488,10 +564,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         model.startPreview(m)
     }
 
-    private static func menuIcon() -> NSImage {
-        let img = NSImage(size: NSSize(width: 26, height: 18), flipped: true) { r in
+    /// Two stepped bounces over 0.7 s (8 steps), in points upward.
+    static func hopOffset(_ t: Double) -> CGFloat {
+        guard t >= 0, t < 0.7 else { return 0 }
+        let step = Int(t / (0.7 / 8))
+        return [0, 2, 3, 2, 0, 1.5, 1, 0][min(step, 7)]
+    }
+
+    private static func menuIcon(_ scene: Scene, hop: CGFloat = 0) -> NSImage {
+        // 22 pt tall with the mascot in the lower 18 pt, so a hop has room to rise.
+        let img = NSImage(size: NSSize(width: 26, height: 22), flipped: true) { r in
             guard let c = NSGraphicsContext.current?.cgContext else { return false }
-            Renderer.draw(c, bounds: r.insetBy(dx: 0, dy: 0), scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""), compact: true)
+            Renderer.draw(c, bounds: NSRect(x: 0, y: 4 - hop, width: r.width, height: 18), scene: scene, compact: true)
             return true
         }
         return img

@@ -15,6 +15,13 @@ case "$sid" in *"Could not extract"*) sid="" ;; esac
 tool=$(field tool_name)
 case "$tool" in *"Could not extract"*) tool="" ;; esac
 tool=$(printf '%s' "$tool" | tr -cd 'A-Za-z0-9_.-')
+event=$(field hook_event_name)
+case "$event" in *"Could not extract"*) event="" ;; esac
+# A question Claude is asking (AskUserQuestion) waits on the user just like a permission prompt.
+# PostToolUse for the same tool flips it back to working once it's answered.
+if [ "$state" = "working" ] && [ "$event" = "PreToolUse" ] && [ "$tool" = "AskUserQuestion" ]; then
+  state=waiting
+fi
 [ -z "$sid" ] && sid=default
 sid=$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')
 f="$dir/$sid"
@@ -55,9 +62,25 @@ GIT
   printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" > "$meta/$sid"
 fi
 
+notes="$HOME/.claude/claudebar/notes"
 if [ "$state" = "end" ]; then
-  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid"
+  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid" "$notes/$sid"
   exit 0
+fi
+
+# What the menu bar bubble says under its headline: the permission message, the question, or
+# (turn finished) Claude's last message with its markdown markers taken out.
+if [ "$state" = "waiting" ] || [ "$state" = "done" ]; then
+  if [ "$state" = "done" ]; then note=$(field last_assistant_message)
+  elif [ "$event" = "Notification" ]; then note=$(field message)
+  else note=$(field tool_input.questions.0.question); fi
+  case "$note" in *"Could not extract"*) note="" ;; esac
+  if [ "$state" = "done" ]; then
+    note=$(printf '%s\n' "$note" | tr -d '*`' | sed -E 's/^[[:space:]]*[#>-]+[[:space:]]*//' | tr -s '\n\r\t ' '    ' | sed -E 's/^ +//; s/ +$//')
+  fi
+  note=$(printf '%s' "$note" | tr '\n\r\t' '   ' | LC_ALL=en_US.UTF-8 cut -c1-140)
+  mkdir -p "$notes" 2>/dev/null
+  printf '%s\n' "$note" > "$notes/$sid.tmp" && mv -f "$notes/$sid.tmp" "$notes/$sid"
 fi
 
 now=$(date +%s)

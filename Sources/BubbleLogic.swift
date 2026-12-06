@@ -1,0 +1,157 @@
+import Foundation
+import CoreGraphics
+
+// Decides when the menu bar bubble should speak up. Foundation only, so it's testable without Cocoa
+// (tests/run_logic_tests.sh).
+
+/// Why a session wants the user's attention.
+enum NeedKind: Equatable {
+    case permission, question, done
+    /// For a `waiting` session: what it's waiting on.
+    init(tool: String) { self = tool == "AskUserQuestion" ? .question : .permission }
+}
+
+/// Finished turns shorter than this don't get a bubble (you were most likely watching).
+let doneBubbleMinDuration: Double = 20
+
+/// The parts of a session file the bubble cares about.
+struct SessionSnapshot {
+    let id: String
+    let state: String
+    let since: Double
+    let workStart: Double
+    let tool: String
+}
+
+/// One "this session needs you" moment. `since` tells two separate waits of one session apart.
+struct NeedEvent: Equatable {
+    let sessionId: String
+    let since: Double
+    let kind: NeedKind
+    var duration: Double = 0   // how long the turn took, for `.done`
+}
+
+/// Edge-triggers on sessions entering `waiting` or `done`: each produces exactly one event. A switch
+/// between a question and a permission prompt counts as a new wait (the hook keeps `since` then).
+/// A finished turn only produces an event if it took `doneBubbleMinDuration` or more.
+/// The first update only records what's already waiting, so launching the app doesn't
+/// replay old requests.
+final class NeedTracker {
+    private var waiting: [String: (since: Double, kind: NeedKind)] = [:]   // by session id
+    private var seeded = false
+
+    func update(_ sessions: [SessionSnapshot]) -> (new: [NeedEvent], cleared: [String]) {
+        var now: [String: (since: Double, kind: NeedKind)] = [:]
+        var new: [NeedEvent] = []
+        for s in sessions where s.state == "waiting" || s.state == "done" {
+            let kind = s.state == "done" ? .done : NeedKind(tool: s.tool)
+            now[s.id] = (s.since, kind)
+            guard seeded, waiting[s.id]?.since != s.since || waiting[s.id]?.kind != kind else { continue }
+            let duration = s.since - s.workStart
+            if kind == .done, s.workStart <= 0 || duration < doneBubbleMinDuration { continue }
+            new.append(NeedEvent(sessionId: s.id, since: s.since, kind: kind, duration: kind == .done ? duration : 0))
+        }
+        let cleared = seeded ? waiting.keys.filter { now[$0] == nil }.sorted() : []
+        waiting = now
+        seeded = true
+        return (new, cleared)
+    }
+}
+
+func bubbleHeadline(kind: NeedKind, project: String, duration: Double = 0) -> String {
+    let who = project.isEmpty ? "Claude" : project
+    switch kind {
+    case .permission: return "\(who) needs permission"
+    case .question: return "\(who) has a question"
+    case .done: return "\(who) done · \(formatDuration(duration))"
+    }
+}
+
+/// The bubble's second line: the hook's note, or a fallback for a finished turn with no message.
+func bubbleDetail(kind: NeedKind, note: String) -> String {
+    note.isEmpty && kind == .done ? "Waiting for your next instruction" : note
+}
+
+/// "30s", "4m 12s", "1h 1m" (the Touch Bar's format).
+func formatDuration(_ s: Double) -> String {
+    let s = Int(max(0, s))
+    if s < 60 { return "\(s)s" }
+    if s < 3600 { return "\(s / 60)m \(s % 60)s" }
+    return "\(s / 3600)h \(s % 3600 / 60)m"
+}
+
+/// Before showing one more bubble: index of the bubble to remove so at most `max` are live,
+/// or nil if there's room. Bubbles already fading out (`closing`) don't count and aren't picked.
+func oldestToEvict(closing: [Bool], max: Int) -> Int? {
+    let live = closing.indices.filter { !closing[$0] }
+    return live.count >= max ? live.first : nil
+}
+
+/// Deletes everything the hook keeps for one session (state, info, bubble note).
+func removeSessionFiles(root: URL, id: String) {
+    for dir in ["sessions", "meta", "notes"] {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("\(dir)/\(id)"))
+    }
+}
+
+/// The pixel bubble's words: a tag in the corner, then "<opener> <project> <rest>".
+struct BubbleCopy: Equatable {
+    let tag: String
+    let opener: String
+    let project: String
+    let rest: String
+}
+
+func bubbleCopy(kind: NeedKind, project: String, duration: Double = 0) -> BubbleCopy {
+    let who = project.isEmpty ? "Claude" : project
+    switch kind {
+    case .question: return BubbleCopy(tag: "QUESTION", opener: "Psst!", project: who, rest: "has a question for you")
+    case .permission: return BubbleCopy(tag: "NEEDS YOUR OK", opener: "Hey!", project: who, rest: "wants to run something")
+    case .done: return BubbleCopy(tag: "DONE · \(formatDuration(duration))", opener: "Ta-da!", project: who, rest: "is finished")
+    }
+}
+
+/// How many characters of the detail line the typewriter shows `elapsed` seconds after the bubble appeared.
+func typedCount(length: Int, elapsed: Double, delay: Double = 0.3, perChar: Double = 0.022) -> Int {
+    guard elapsed > delay else { return 0 }
+    return min(length, Int((elapsed - delay) / perChar))
+}
+
+/// A bubble's full size (tail area and shadow included) and the height of its box alone.
+struct BubbleSize: Equatable {
+    let width: CGFloat
+    let height: CGFloat
+    let box: CGFloat
+}
+
+/// Where one bubble of the stack goes (screen coordinates, y up).
+struct StackSlot: Equatable {
+    let frame: CGRect
+    let tucked: Bool   // drawn as a blank box peeking out behind the front bubble
+    let tail: Bool
+}
+
+/// Lays out the stack under the mascot, newest first. Collapsed: the newest is in front and older
+/// ones tuck behind it, each `peek` lower and `2 × peek` narrower. Expanded (hovered): all shown in a
+/// column, newest on top; bubbles after the first drop their (empty) tail area to keep the column tight.
+func stackLayout(_ sizes: [BubbleSize], minX: CGFloat, top: CGFloat, expanded: Bool,
+                 tailH: CGFloat, shadow: CGFloat, gap: CGFloat, peek: CGFloat = 8, hasTail: Bool) -> [StackSlot] {
+    guard let front = sizes.first else { return [] }
+    let frontFrame = CGRect(x: minX, y: top - front.height, width: front.width, height: front.height)
+    var out = [StackSlot(frame: frontFrame, tucked: false, tail: hasTail)]
+    if expanded {
+        var nextTop = frontFrame.minY + shadow - gap
+        for s in sizes.dropFirst() {
+            let f = CGRect(x: minX, y: nextTop - s.height + tailH, width: s.width, height: s.height)
+            out.append(StackSlot(frame: f, tucked: false, tail: false))
+            nextTop = f.minY + shadow - gap
+        }
+    } else {
+        for i in 1..<sizes.count {
+            let d = peek * CGFloat(i)
+            let f = CGRect(x: minX + d, y: frontFrame.minY - d, width: front.width - 2 * d, height: front.box + shadow)
+            out.append(StackSlot(frame: f, tucked: true, tail: false))
+        }
+    }
+    return out
+}
