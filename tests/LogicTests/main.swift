@@ -163,4 +163,13 @@ do {
     check("pivotNoIcon", noIcon == CGPoint(x: 289.5, y: 140), "\(noIcon)")
 }
 
+// Detail text is cut at 140 visible characters, never inside an emoji, with "…" when cut.
+do {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"   // one visible emoji, five code points
+    let long = String(repeating: "a", count: 138) + family + "tail"
+    check("detailCutKeepsEmojiWhole", bubbleDetail(kind: .question, note: long) == String(repeating: "a", count: 138) + family + "t…")
+    check("detailShortUntouched", bubbleDetail(kind: .question, note: "Clerk or Supabase?") == "Clerk or Supabase?")
+    check("detailExactly140Untouched", bubbleDetail(kind: .done, note: String(repeating: "b", count: 140)) == String(repeating: "b", count: 140))
+}
+
 exit(failures == 0 ? 0 : 1)

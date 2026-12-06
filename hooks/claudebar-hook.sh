@@ -78,7 +78,8 @@ if [ "$state" = "waiting" ] || [ "$state" = "done" ]; then
   if [ "$state" = "done" ]; then
     note=$(printf '%s\n' "$note" | tr -d '*`' | sed -E 's/^[[:space:]]*[#>-]+[[:space:]]*//' | tr -s '\n\r\t ' '    ' | sed -E 's/^ +//; s/ +$//')
   fi
-  note=$(printf '%s' "$note" | tr '\n\r\t' '   ' | LC_ALL=en_US.UTF-8 cut -c1-140)
+  # Size cap only (the app cuts it to 140 visible characters, keeping emoji whole).
+  note=$(printf '%s' "$note" | tr '\n\r\t' '   ' | LC_ALL=en_US.UTF-8 cut -c1-400)
   mkdir -p "$notes" 2>/dev/null
   printf '%s\n' "$note" > "$notes/$sid.tmp" && mv -f "$notes/$sid.tmp" "$notes/$sid"
 fi

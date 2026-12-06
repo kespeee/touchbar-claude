@@ -30,11 +30,11 @@ run waiting '{"session_id":"s1","hook_event_name":"Notification","notification_t
 check waiting_repeat_keeps_since "$(cut -d' ' -f2 "$T/.claude/claudebar/sessions/s1") $(field1) [$(field5)] $(note)" "$since1 waiting [] perm"
 run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}'
 
-xs=$(printf '%200s' '' | tr ' ' x)
+xs=$(printf '%600s' '' | tr ' ' x)
 run working "{\"session_id\":\"s1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"Line one\\nLine \\\"two\\\" 🎉$xs\"}]}}"
 n=$(note)
 check long_multiline_lines "$(wc -l < "$T/.claude/claudebar/notes/s1" | tr -d ' ')" "1"
-check long_multiline_len "$([ "$(printf '%s' "$n" | LC_ALL=en_US.UTF-8 wc -m | tr -d ' ')" -le 140 ] && echo ok)" "ok"
+check long_multiline_len "$([ "$(printf '%s' "$n" | LC_ALL=en_US.UTF-8 wc -m | tr -d ' ')" -le 400 ] && echo ok)" "ok"
 case "$n" in 'Line one Line "two" 🎉'*) s=ok ;; *) s="$n" ;; esac
 check long_multiline_start "$s" "ok"
 

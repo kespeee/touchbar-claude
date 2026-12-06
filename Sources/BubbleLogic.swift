@@ -68,8 +68,11 @@ func bubbleHeadline(kind: NeedKind, project: String, duration: Double = 0) -> St
 }
 
 /// The bubble's second line: the hook's note, or a fallback for a finished turn with no message.
+/// Cut at 140 visible characters (Swift counts an emoji family or a flag as one), with "…" when cut.
+/// The hook only caps the note's size; this is where it's shortened for the bubble.
 func bubbleDetail(kind: NeedKind, note: String) -> String {
-    note.isEmpty && kind == .done ? "Waiting for your next instruction" : note
+    if note.isEmpty && kind == .done { return "Waiting for your next instruction" }
+    return note.count > 140 ? String(note.prefix(140)) + "…" : note
 }
 
 /// "30s", "4m 12s", "1h 1m" (the Touch Bar's format).
