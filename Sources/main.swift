@@ -167,7 +167,7 @@ final class StatusModel {
         if target == nil {   // no session info: fall back to the Claude desktop app if it's open
             target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").first
         }
-        target?.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        target?.activate(options: [.activateAllWindows])
     }
 
     private func metaLines(_ sid: String) -> [String] {

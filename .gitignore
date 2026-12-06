@@ -10,3 +10,6 @@ build/
 .superpowers/
 .worktrees/
 .claude/worktrees/
+
+# Design and plan notes (kept local)
+docs/superpowers/

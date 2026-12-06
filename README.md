@@ -78,6 +78,18 @@ If you use your own status line, see [Already have a status line?](#already-have
 
 <br>
 
+## Menu bar bubbles (˶ᵔ ᵕ ᵔ˶)
+
+*Added in this fork.* The mascot also lives in the macOS menu bar, and pops a pixel speech bubble out of it when a session needs you:
+
+- **QUESTION · "Psst! *project* has a question for you"**: Claude asked you something (AskUserQuestion).
+- **NEEDS YOUR OK · "Hey! *project* wants to run something"**: a permission prompt is waiting.
+- **DONE · 4m 12s · "Ta-da! *project* is finished"**: a turn that took 20 seconds or more has finished, with Claude's last message.
+
+Bubbles say what's going on but never take focus. Click one to jump to its session. No bubble appears when that session's app (Terminal, say) is already in front. They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
+
+<br>
+
 ## Install („• ֊ •„)
 
 Open Terminal and go to the project folder:
@@ -166,3 +178,7 @@ Made by [Janelle Tan](https://github.com/nokzon). Released under the [MIT Licens
 If you share or build on this, please keep the copyright notice and link back here.
 
 The MIT License also applies to all earlier versions of this project.
+
+This fork adds the menu bar bubbles. It's an unofficial fan project, not affiliated with or endorsed by Anthropic.
+
+The bubbles use [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by The Pixelify Sans Project Authors, under the [SIL Open Font License 1.1](Resources/PixelifySans-OFL.txt).
