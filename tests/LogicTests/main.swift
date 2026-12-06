@@ -172,4 +172,20 @@ do {
     check("detailExactly140Untouched", bubbleDetail(kind: .done, note: String(repeating: "b", count: 140)) == String(repeating: "b", count: 140))
 }
 
+// A wait the user cancelled (Esc on a question, or a denied permission prompt) shows up only in the
+// transcript: a rejected tool result and "[Request interrupted by user ...]" after the wait began.
+do {
+    let since = 1796588099.0   // 2026-12-06T20:14:59Z
+    let rejected = #"{"type":"user","isSidechain":false,"timestamp":"2026-12-06T20:15:20.882Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"The user doesn't want to proceed with this tool use. The tool use was rejected."}]}}"#
+    let interrupted = #"{"type":"user","isSidechain":false,"timestamp":"2026-12-06T20:15:20.884Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#
+    let assistant = #"{"type":"assistant","timestamp":"2026-12-06T20:15:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"[Request interrupted by user for tool use] is what Esc leaves"}]}}"#
+    let subagent = #"{"type":"user","isSidechain":true,"timestamp":"2026-12-06T20:15:20.884Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
+    check("cancelledByEsc", waitCancelled(transcriptTail: rejected + "\n" + interrupted + "\n", since: since))
+    check("cancelledByDenial", waitCancelled(transcriptTail: "garbage line\n" + rejected, since: since))
+    check("oldCancelDoesNotCount", !waitCancelled(transcriptTail: interrupted, since: since + 60))
+    check("assistantQuotingDoesNotCount", !waitCancelled(transcriptTail: assistant, since: since))
+    check("subagentDoesNotCount", !waitCancelled(transcriptTail: subagent, since: since))
+    check("emptyTail", !waitCancelled(transcriptTail: "", since: since))
+}
+
 exit(failures == 0 ? 0 : 1)

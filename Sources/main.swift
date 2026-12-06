@@ -96,9 +96,26 @@ final class StatusModel {
             let parts = s.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 4).map(String.init)
             guard parts.count >= 4, let since = Double(parts[1]), let ws = Double(parts[2]), let up = Double(parts[3]) else { continue }
             if now - up > 12 * 3600 { removeSessionFiles(root: dir.deletingLastPathComponent(), id: f); continue }   // abandoned session
-            out.append(Session(id: f, state: parts[0], since: since, workStart: ws, updated: up, tool: parts.count > 4 ? parts[4] : ""))
+            var state = parts[0]
+            // Esc on a question, or a denied prompt, sends no hook event: look for it in the transcript.
+            if state == "waiting", let tail = transcriptTail(sessionId: f), waitCancelled(transcriptTail: tail, since: since) {
+                state = "idle"
+            }
+            out.append(Session(id: f, state: state, since: since, workStart: ws, updated: up, tool: parts.count > 4 ? parts[4] : ""))
         }
         return out
+    }
+
+    /// The last 64 KB of a session's transcript (its path is line 1 of the session's meta file).
+    private static func transcriptTail(sessionId sid: String) -> String? {
+        let meta = dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
+        guard let path = (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n").first,
+              !path.isEmpty, let h = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: size > 65_536 ? size - 65_536 : 0)
+        guard let data = try? h.readToEnd() else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     var working: [Session] {

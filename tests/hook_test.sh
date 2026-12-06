@@ -43,6 +43,30 @@ check stop_note "$(field1) | $(note)" "done | Summary Added the pricing section.
 run done '{"session_id":"s1","hook_event_name":"Stop"}'
 check stop_empty_note "$(field1) | [$(note)]" "done | []"
 
+# PermissionRequest: waits right away, naming the tool; only that tool finishing ends the wait.
+since0() { cut -d' ' -f2 "$T/.claude/claudebar/sessions/s1"; }
+run working '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}'
+run waiting '{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove node_modules"}}'
+check perm_request_waits "$(field1) $(field5) | $(note)" "waiting Bash | Claude needs your permission to use Bash: Remove node_modules"
+ps=$(since0); sleep 1
+run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Read"}'
+check other_tool_done_keeps_wait "$(field1) $(field5) $(since0)" "waiting Bash $ps"
+run waiting '{"session_id":"s1","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"}'
+check late_notification_keeps_tool_and_note "$(field1) $(field5) $(since0) | $(note)" "waiting Bash $ps | Claude needs your permission to use Bash: Remove node_modules"
+run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}'
+check same_tool_done_ends_wait "$(field1)" "working"
+run waiting '{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}'
+check perm_note_falls_back_to_command "$(note)" "Claude needs your permission to use Bash: ls"
+run working '{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"Exit code 1"}'
+check same_tool_failure_ends_wait "$(field1)" "working"
+run working '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Clerk or Supabase?"}]}}'
+run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Read"}'
+check question_survives_other_tool "$(field1) $(field5)" "waiting AskUserQuestion"
+run waiting '{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Clerk or Supabase?"}]}}'
+check question_permission_request_keeps_question "$(field1) $(field5) | $(note)" "waiting AskUserQuestion | Clerk or Supabase?"
+run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}'
+check question_answered_ends_wait "$(field1)" "working"
+
 run end '{"session_id":"s1","hook_event_name":"SessionEnd"}'
 check end_cleans "$(ls "$T/.claude/claudebar/notes/s1" "$T/.claude/claudebar/sessions/s1" 2>/dev/null)" ""
 check silent "$out_all" ""

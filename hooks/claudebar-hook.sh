@@ -62,6 +62,24 @@ GIT
   printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" > "$meta/$sid"
 fi
 
+# What the session was doing before this event: state since workStart updated tool.
+pstate=""; psince=""; pwork=""; ptool=""
+if [ -f "$f" ]; then
+  read -r pstate psince pwork _pupdated ptool < "$f"
+fi
+
+# While a session waits on a tool (a question or a permission prompt), another tool finishing
+# doesn't end the wait: only that tool finishing (or failing), a new prompt, or the turn ending does.
+# Esc and denied prompts send no event; the app spots those in the transcript.
+if [ "$pstate" = "waiting" ] && [ -n "$ptool" ] && [ "$tool" != "$ptool" ]; then
+  case "$event" in PostToolUse|PostToolUseFailure) exit 0 ;; esac
+fi
+# The permission_prompt notification comes ~6s after PermissionRequest and names no tool: keep that wait
+# as it is. (After a question it's a new permission prompt: let it through, so the bubble switches.)
+if [ "$event" = "Notification" ] && [ "$pstate" = "waiting" ] && [ -n "$ptool" ] && [ "$ptool" != "AskUserQuestion" ]; then
+  exit 0
+fi
+
 notes="$HOME/.claude/claudebar/notes"
 if [ "$state" = "end" ]; then
   rm -f "$f" "$HOME/.claude/claudebar/meta/$sid" "$notes/$sid"
@@ -73,6 +91,10 @@ fi
 if [ "$state" = "waiting" ] || [ "$state" = "done" ]; then
   if [ "$state" = "done" ]; then note=$(field last_assistant_message)
   elif [ "$event" = "Notification" ]; then note=$(field message)
+  elif [ "$event" = "PermissionRequest" ] && [ "$tool" != "AskUserQuestion" ]; then
+    what=$(field tool_input.description); case "$what" in *"Could not extract"*) what="" ;; esac
+    if [ -z "$what" ]; then what=$(field tool_input.command); case "$what" in *"Could not extract"*) what="" ;; esac; fi
+    note="Claude needs your permission to use $tool${what:+: $what}"
   else note=$(field tool_input.questions.0.question); fi
   case "$note" in *"Could not extract"*) note="" ;; esac
   if [ "$state" = "done" ]; then
@@ -85,10 +107,8 @@ if [ "$state" = "waiting" ] || [ "$state" = "done" ]; then
 fi
 
 now=$(date +%s)
-pstate=""; psince=$now; pwork=$now
-if [ -f "$f" ]; then
-  read -r pstate psince pwork _rest < "$f"
-fi
+[ -z "$psince" ] && psince=$now
+[ -z "$pwork" ] && pwork=$now
 
 since=$now; work=$now
 case "$state" in

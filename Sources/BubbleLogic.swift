@@ -168,3 +168,25 @@ func scalePivot(window: CGRect, iconX: CGFloat?, barBottom: CGFloat, fallbackX: 
     let above = max(0, barBottom - window.maxY)
     return CGPoint(x: x, y: flipped ? -above : window.height + above)
 }
+
+/// Whether the user cancelled a wait that began at `since` (seconds since 1970): pressed Esc on a
+/// question, or denied a permission prompt. No hook fires for either, but the transcript records a
+/// rejected tool result and "[Request interrupted by user ...]". Only the main conversation counts.
+func waitCancelled(transcriptTail: String, since: Double) -> Bool {
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    for line in transcriptTail.split(separator: "\n") {
+        guard line.contains("interrupted by user") || line.contains("doesn't want to proceed"),
+              let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              obj["type"] as? String == "user", obj["isSidechain"] as? Bool != true,
+              let stamp = obj["timestamp"] as? String, let at = iso.date(from: stamp),
+              at.timeIntervalSince1970 >= since,
+              let content = (obj["message"] as? [String: Any])?["content"] as? [[String: Any]] else { continue }
+        for block in content {
+            if block["type"] as? String == "text", (block["text"] as? String)?.hasPrefix("[Request interrupted by user") == true { return true }
+            if block["type"] as? String == "tool_result", block["is_error"] as? Bool == true,
+               "\(block["content"] ?? "")".contains("doesn't want to proceed") { return true }
+        }
+    }
+    return false
+}
