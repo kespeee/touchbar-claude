@@ -231,7 +231,7 @@ private final class BubbleView: NSView {
 // MARK: - Controller
 
 final class BubbleController {
-    static let hold: TimeInterval = 6, popIn: TimeInterval = 0.36, popOut: TimeInterval = 0.22
+    static let hold: TimeInterval = 6, popIn: TimeInterval = 0.35, popOut: TimeInterval = 0.2
     static let maxVisible = 3, gap: CGFloat = 6
 
     private final class Bubble {
@@ -257,9 +257,10 @@ final class BubbleController {
     func show(sessionId: String, kind: NeedKind, copy: BubbleCopy, detail: String, onClick: @escaping () -> Void) {
         dismiss(sessionId: sessionId)   // a session has at most one bubble
         let view = BubbleView(kind: kind, copy: copy, detail: detail, typewriter: !reduceMotion)
-        let host = NSView(frame: NSRect(origin: .zero, size: view.preferredSize))
+        let host = NSView(frame: Self.padded(NSRect(origin: .zero, size: view.preferredSize)))
         host.wantsLayer = true
-        host.addSubview(view)
+        view.setFrameOrigin(NSPoint(x: Self.margin.left, y: Self.margin.bottom))
+        host.addSubview(view)   // the view keeps its margins as the window resizes (autoresizing)
         let panel = BubblePanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -319,31 +320,58 @@ final class BubbleController {
     }
 
     /// Stepped, game-like scale + fade around the tail's tip.
+    /// Clear room around each bubble inside its window, so the pop's overshoot (up to 106%) isn't cut
+    /// off at the window's edge. Mostly left and below: bubbles grow from the mascot, top right.
+    static let margin = NSEdgeInsets(top: 4, left: 24, bottom: 24, right: 8)
+    static func padded(_ r: NSRect) -> NSRect {
+        NSRect(x: r.minX - margin.left, y: r.minY - margin.bottom,
+               width: r.width + margin.left + margin.right, height: r.height + margin.top + margin.bottom)
+    }
+
     private func pop(_ view: BubbleView, in entering: Bool) {
-        guard let layer = view.layer else { return }
-        // The tail's tip is the view's top edge; which y that is depends on the layer's geometry.
-        let tip = CGPoint(x: BubbleView.tipX, y: layer.isGeometryFlipped ? 0 : view.bounds.height)
+        guard let layer = view.layer, let window = view.window else { return }
+        // Scale around the mascot's spot on the menu bar, wherever this bubble sits in the stack.
+        let (top, iconX, _) = anchor()
+        let bubbleOnScreen = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let tip = scalePivot(window: bubbleOnScreen, iconX: iconX, barBottom: top, fallbackX: BubbleView.tipX,
+                             flipped: layer.superlayer?.isGeometryFlipped ?? false)
+        // The transform runs in the superlayer's space (the window's host view: y up, origin bottom-left).
+        // The bubble view's own layer is flipped, but that only affects what it draws, not this transform.
         func scaled(_ s: CGFloat) -> NSValue {
             var t = CATransform3DMakeTranslation(tip.x, tip.y, 0)
             t = CATransform3DScale(t, s, s, 1)
             t = CATransform3DTranslate(t, -tip.x, -tip.y, 0)
             return NSValue(caTransform3D: t)
         }
-        let scales: [CGFloat] = entering ? [0.4, 0.65, 0.9, 1.06, 1.03, 1.0] : [1.0, 0.85, 0.6, 0.4]
-        let alphas: [Float] = entering ? [0, 0.6, 1, 1, 1, 1] : [1, 0.7, 0.35, 0]
-        let move = CAKeyframeAnimation(keyPath: "transform")
-        move.values = scales.map(scaled)
-        move.calculationMode = .discrete
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = alphas
-        fade.calculationMode = .discrete
-        let group = CAAnimationGroup()
-        group.animations = [move, fade]
-        group.duration = entering ? Self.popIn : Self.popOut
-        group.fillMode = .forwards
-        group.isRemovedOnCompletion = !entering ? false : true
-        layer.add(group, forKey: "pop")
-        if !entering { layer.opacity = 0 }
+        // Smooth, at the display's refresh rate. In: a spring from 40% with a light bounce (~3%), and a
+        // quick fade. Out: shrink to 50% toward the mascot while fading, speeding up as it leaves.
+        if entering {
+            let grow = CASpringAnimation(perceptualDuration: Self.popIn, bounce: 0.25)
+            grow.keyPath = "transform"
+            grow.fromValue = scaled(0.4)
+            grow.toValue = scaled(1)
+            grow.duration = grow.settlingDuration
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0; fade.toValue = 1
+            fade.duration = 0.12
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(grow, forKey: "pop")
+            layer.add(fade, forKey: "popFade")
+        } else {
+            let shrink = CABasicAnimation(keyPath: "transform")
+            shrink.fromValue = scaled(1); shrink.toValue = scaled(0.5)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0
+            let group = CAAnimationGroup()
+            group.animations = [shrink, fade]
+            group.duration = Self.popOut
+            group.timingFunction = CAMediaTimingFunction(controlPoints: 0.55, 0, 1, 0.45)   // ease-in: accelerates away
+            group.fillMode = .forwards
+            group.isRemovedOnCompletion = false
+            layer.removeAnimation(forKey: "popFade")
+            layer.add(group, forKey: "pop")
+            layer.opacity = 0
+        }
     }
 
     private func startHold(_ b: Bubble) {
@@ -415,13 +443,14 @@ final class BubbleController {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.25
                     ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
-                    b.panel.animator().setFrame(slot.frame, display: true)
+                    b.panel.animator().setFrame(Self.padded(slot.frame), display: true)
                 }
             } else {
-                b.panel.setFrame(slot.frame, display: true)
+                b.panel.setFrame(Self.padded(slot.frame), display: true)
             }
         }
         // Newest on top: bring them forward oldest to newest.
         live.reversed().forEach { $0.panel.orderFrontRegardless() }
     }
 }
+

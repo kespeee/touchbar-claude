@@ -151,4 +151,16 @@ do {
     check("noTailWithoutIcon", one.count == 1 && !one[0].tail)
 }
 
+// Where a bubble scales from and back into: the mascot's spot on the menu bar, in the bubble's own coordinates.
+do {
+    let front = scalePivot(window: CGRect(x: 700, y: 730, width: 312, height: 140), iconX: 1012.5, barBottom: 870, fallbackX: 289.5, flipped: false)
+    check("pivotFront", front == CGPoint(x: 312.5, y: 140), "\(front)")
+    let tucked = scalePivot(window: CGRect(x: 708, y: 722, width: 296, height: 128), iconX: 1012.5, barBottom: 870, fallbackX: 289.5, flipped: false)
+    check("pivotTucked", tucked == CGPoint(x: 304.5, y: 148), "\(tucked)")
+    let flipped = scalePivot(window: CGRect(x: 708, y: 722, width: 296, height: 128), iconX: 1012.5, barBottom: 870, fallbackX: 289.5, flipped: true)
+    check("pivotFlipped", flipped == CGPoint(x: 304.5, y: -20), "\(flipped)")
+    let noIcon = scalePivot(window: CGRect(x: 700, y: 730, width: 312, height: 140), iconX: nil, barBottom: 870, fallbackX: 289.5, flipped: false)
+    check("pivotNoIcon", noIcon == CGPoint(x: 289.5, y: 140), "\(noIcon)")
+}
+
 exit(failures == 0 ? 0 : 1)

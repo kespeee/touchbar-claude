@@ -155,3 +155,13 @@ func stackLayout(_ sizes: [BubbleSize], minX: CGFloat, top: CGFloat, expanded: B
     }
     return out
 }
+
+/// The point a bubble pops out of and shrinks back into: the mascot's spot on the menu bar, given in
+/// the bubble view's own coordinates. Bubbles lower in the stack get a pivot above their top edge, so
+/// they too shrink toward the mascot. `window` in screen coordinates (y up); `flipped` = the layer's y
+/// runs down; `fallbackX` (no icon to point at) is the bubble's own tail tip.
+func scalePivot(window: CGRect, iconX: CGFloat?, barBottom: CGFloat, fallbackX: CGFloat, flipped: Bool) -> CGPoint {
+    let x = iconX.map { $0 - window.minX } ?? fallbackX
+    let above = max(0, barBottom - window.maxY)
+    return CGPoint(x: x, y: flipped ? -above : window.height + above)
+}
