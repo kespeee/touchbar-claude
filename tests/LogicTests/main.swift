@@ -188,4 +188,18 @@ do {
     check("emptyTail", !waitCancelled(transcriptTail: "", since: since))
 }
 
+// Tab-aware quiet rule
+check("otherAppFront_speaks", !isLookingAtSession(hostIsFront: false, sessionTTY: "/dev/ttys001", frontTTY: nil))
+check("sameTab_quiet", isLookingAtSession(hostIsFront: true, sessionTTY: "/dev/ttys001", frontTTY: "/dev/ttys001"))
+check("otherTab_speaks", !isLookingAtSession(hostIsFront: true, sessionTTY: "/dev/ttys001", frontTTY: "/dev/ttys002"))
+check("unknownTab_quiet", isLookingAtSession(hostIsFront: true, sessionTTY: "-", frontTTY: "/dev/ttys002"))
+check("noFrontTTY_quiet", isLookingAtSession(hostIsFront: true, sessionTTY: "/dev/ttys001", frontTTY: nil))
+// /rename + label
+let tr = "{\"type\":\"custom-title\",\"customTitle\":\"discussions\"}\n{\"x\":1}\n{\"type\":\"custom-title\",\"customTitle\":\"stuff\"}\n"
+check("lastTitle", lastCustomTitle(in: tr) == "stuff")
+check("noTitle", lastCustomTitle(in: "{\"a\":1}") == "")
+check("labelNamed", sessionLabel(name: "stuff", project: "afisha-proto") == "stuff · afisha-proto")
+check("labelUnnamed", sessionLabel(name: "", project: "afisha-proto") == "afisha-proto")
+check("labelSame", sessionLabel(name: "x", project: "x") == "x")
+
 exit(failures == 0 ? 0 : 1)

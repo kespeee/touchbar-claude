@@ -185,6 +185,23 @@ final class StatusModel {
             target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").first
         }
         target?.activate(options: [.activateAllWindows])
+        // Terminal / iTerm: also pick the right tab.
+        if let sid = sessionId, let id = target?.bundleIdentifier, let tty = tty(sessionId: sid) {
+            TerminalTabs.select(tty: tty, bundleId: id)
+        }
+    }
+
+    /// The terminal device the hook recorded for this session, or nil.
+    func tty(sessionId sid: String) -> String? {
+        let lines = metaLines(sid)
+        return lines.count > 6 && lines[6].hasPrefix("/dev/") ? lines[6] : nil
+    }
+
+    /// The session's name from `/rename`, or "" (read from the end of its transcript's history).
+    func sessionName(sessionId sid: String) -> String {
+        guard let path = metaLines(sid).first, !path.isEmpty,
+              let data = FileManager.default.contents(atPath: path) else { return "" }
+        return lastCustomTitle(in: String(decoding: data, as: UTF8.self))
     }
 
     private func metaLines(_ sid: String) -> [String] {
@@ -559,11 +576,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         guard showBubbles, let bubbles else { return }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for e in new {
-            // Already looking at that session's app: no need to say anything.
-            if let host = model.hostApp(sessionId: e.sessionId), host.processIdentifier == front { continue }
+            // Already looking at that very session (its app is in front and, in a terminal, its tab): stay quiet.
             let id = e.sessionId
+            if let host = model.hostApp(sessionId: id) {
+                let isFront = host.processIdentifier == front
+                let frontTTY = isFront ? host.bundleIdentifier.flatMap { TerminalTabs.frontTTY(bundleId: $0) } : nil
+                if isLookingAtSession(hostIsFront: isFront, sessionTTY: model.tty(sessionId: id), frontTTY: frontTTY) { continue }
+            }
+            let label = sessionLabel(name: model.sessionName(sessionId: id), project: model.project(sessionId: id))
             bubbles.show(sessionId: id, kind: e.kind,
-                         copy: bubbleCopy(kind: e.kind, project: model.project(sessionId: id), duration: e.duration),
+                         copy: bubbleCopy(kind: e.kind, project: label, duration: e.duration),
                          detail: bubbleDetail(kind: e.kind, note: model.note(sessionId: id)),
                          onClick: { [weak self] in self?.model.activate(sessionId: id) })
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { hopStart = CACurrentMediaTime() }

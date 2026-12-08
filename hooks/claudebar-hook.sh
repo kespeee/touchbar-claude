@@ -59,7 +59,17 @@ GIT
     case "$common" in /*/.git) common=${common%/.git}; project=${common##*/} ;; esac   # worktree: name the main repository
     case "$ref" in refs/heads/*) branch=${ref#refs/heads/} ;; esac                     # otherwise not on a branch
   fi
-  printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" > "$meta/$sid"
+  # Line 7: the terminal device this session runs on ("-" if none), so the app can tell which tab it is.
+  tty=""
+  [ -f "$meta/$sid" ] && tty=$(sed -n 7p "$meta/$sid")
+  if [ -z "$tty" ]; then
+    tty="-"
+    for p in $chain; do
+      t=$(ps -o tty= -p "$p" 2>/dev/null | tr -d ' ')
+      case "$t" in ""|"?"|"??") ;; *) tty="/dev/$t"; break ;; esac
+    done
+  fi
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "$tty" > "$meta/$sid"
 fi
 
 # What the session was doing before this event: state since workStart updated tool.

@@ -86,7 +86,7 @@ If you use your own status line, see [Already have a status line?](#already-have
 - **NEEDS YOUR OK · "Hey! *project* wants to run something"**: a permission prompt is waiting.
 - **DONE · 4m 12s · "Ta-da! *project* is finished"**: a turn that took 20 seconds or more has finished, with Claude's last message.
 
-Bubbles say what's going on but never take focus. Click one to jump to its session. No bubble appears when that session's app (Terminal, say) is already in front. They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
+Bubbles say what's going on but never take focus. Click one to jump to its session; in Terminal and iTerm2 that means the right tab. A bubble names the session: the project, plus the name you gave it with `/rename` (`stuff · afisha-proto`). No bubble appears when you're already looking at that session. In Terminal and iTerm2 that means its own tab is in front, so a session waiting in a background tab still gets a bubble. (The first time, macOS asks to let the app control Terminal; if you say no, any tab of the front terminal counts as looking.) They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
 
 <br>
 

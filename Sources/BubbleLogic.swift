@@ -190,3 +190,26 @@ func waitCancelled(transcriptTail: String, since: Double) -> Bool {
     }
     return false
 }
+
+
+/// Whether the user is already looking at this very session, so no bubble is needed. The session's app
+/// must be in front; if both terminal devices are known, the front tab must also be this session's tab.
+/// When a tab can't be told (other apps, no permission), being in the app counts as looking.
+func isLookingAtSession(hostIsFront: Bool, sessionTTY: String?, frontTTY: String?) -> Bool {
+    guard hostIsFront else { return false }
+    guard let s = sessionTTY, s.hasPrefix("/dev/"), let f = frontTTY, f.hasPrefix("/dev/") else { return true }
+    return s == f
+}
+
+/// The newest `/rename` of a session, read from its transcript ("customTitle" entries), or "".
+func lastCustomTitle(in transcript: String) -> String {
+    guard let key = transcript.range(of: "\"customTitle\":\"", options: .backwards),
+          let end = transcript[key.upperBound...].firstIndex(of: "\"") else { return "" }
+    return String(transcript[key.upperBound..<end])
+}
+
+/// What a bubble calls a session: "<name> · <project>" once it has been renamed, else the project.
+func sessionLabel(name: String, project: String) -> String {
+    if name.isEmpty || name == project { return project }
+    return project.isEmpty ? name : "\(name) · \(project)"
+}

@@ -67,6 +67,10 @@ check question_permission_request_keeps_question "$(field1) $(field5) | $(note)"
 run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}'
 check question_answered_ends_wait "$(field1)" "working"
 
+# tty line: always present in the meta file ("-" when no ancestor has a terminal)
+run working '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}'
+check meta_has_tty_line "$([ "$(sed -n 7p "$T/.claude/claudebar/meta/s1")" ] && echo ok)" "ok"
+
 run end '{"session_id":"s1","hook_event_name":"SessionEnd"}'
 check end_cleans "$(ls "$T/.claude/claudebar/notes/s1" "$T/.claude/claudebar/sessions/s1" 2>/dev/null)" ""
 check silent "$out_all" ""
