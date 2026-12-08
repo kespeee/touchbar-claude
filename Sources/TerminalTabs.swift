@@ -6,6 +6,7 @@ enum TerminalTabs {
     private static func run(_ source: String) -> String? {
         var err: NSDictionary?
         let out = NSAppleScript(source: source)?.executeAndReturnError(&err)
+        if let err { debugLog("AppleScript error: \(err)") }
         return err == nil ? out?.stringValue : nil
     }
 
@@ -33,15 +34,17 @@ enum TerminalTabs {
             return run("""
             tell application id "com.apple.Terminal"
               repeat with w in windows
-                repeat with t in tabs of w
-                  if tty of t is "\(tty)" then
-                    if miniaturized of w then set miniaturized of w to false
-                    set selected tab of w to t
-                    set index of w to 1
-                    activate
-                    return "ok"
-                  end if
-                end repeat
+                try
+                  repeat with t in tabs of w
+                    if tty of t is "\(tty)" then
+                      if miniaturized of w then set miniaturized of w to false
+                      set selected tab of w to t
+                      set index of w to 1
+                      activate
+                      return "ok"
+                    end if
+                  end repeat
+                end try
               end repeat
               return "no"
             end tell
@@ -50,17 +53,19 @@ enum TerminalTabs {
             return run("""
             tell application id "com.googlecode.iterm2"
               repeat with w in windows
-                repeat with t in tabs of w
-                  repeat with s in sessions of t
-                    if tty of s is "\(tty)" then
-                      select w
-                      tell w to select t
-                      tell t to select s
-                      activate
-                      return "ok"
-                    end if
+                try
+                  repeat with t in tabs of w
+                    repeat with s in sessions of t
+                      if tty of s is "\(tty)" then
+                        select w
+                        tell w to select t
+                        tell t to select s
+                        activate
+                        return "ok"
+                      end if
+                    end repeat
                   end repeat
-                end repeat
+                end try
               end repeat
               return "no"
             end tell

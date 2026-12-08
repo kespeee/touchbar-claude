@@ -185,9 +185,11 @@ final class StatusModel {
             target = NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").first
         }
         target?.activate(options: [.activateAllWindows])
+        debugLog("activate session=\(sessionId?.prefix(8) ?? "nil") target=\(target?.bundleIdentifier ?? "nil") tty=\(sessionId.flatMap { tty(sessionId: $0) } ?? "nil")")
         // Terminal / iTerm: also pick the right tab.
         if let sid = sessionId, let id = target?.bundleIdentifier, let tty = tty(sessionId: sid) {
-            TerminalTabs.select(tty: tty, bundleId: id)
+            let ok = TerminalTabs.select(tty: tty, bundleId: id)
+            debugLog("select tab \(tty) -> \(ok)")
         }
     }
 
@@ -581,8 +583,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if let host = model.hostApp(sessionId: id) {
                 let isFront = host.processIdentifier == front
                 let frontTTY = isFront ? host.bundleIdentifier.flatMap { TerminalTabs.frontTTY(bundleId: $0) } : nil
-                if isLookingAtSession(hostIsFront: isFront, sessionTTY: model.tty(sessionId: id), frontTTY: frontTTY) { continue }
-            }
+                let looking = isLookingAtSession(hostIsFront: isFront, sessionTTY: model.tty(sessionId: id), frontTTY: frontTTY)
+                debugLog("event \(e.kind) \(id.prefix(8)) hostFront=\(isFront) sessionTTY=\(model.tty(sessionId: id) ?? "nil") frontTTY=\(frontTTY ?? "nil") quiet=\(looking)")
+                if looking { continue }
+            } else { debugLog("event \(e.kind) \(id.prefix(8)) no host app found") }
             let label = sessionLabel(name: model.sessionName(sessionId: id), project: model.project(sessionId: id))
             bubbles.show(sessionId: id, kind: e.kind,
                          copy: bubbleCopy(kind: e.kind, project: label, duration: e.duration),
@@ -627,3 +631,14 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
+
+
+/// Appends a line to ~/.claude/claudebar/debug.log, only if a file named `debug` exists next to it (touch it to turn on).
+func debugLog(_ line: String) {
+    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar")
+    guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("debug").path) else { return }
+    let url = dir.appendingPathComponent("debug.log")
+    let text = "\(Date()) \(line)\n"
+    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+    else { try? text.write(to: url, atomically: true, encoding: .utf8) }
+}
