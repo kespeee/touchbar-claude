@@ -11,7 +11,7 @@ AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
 
 # Your own status line, if it is a shell script: prints "<state>\t<script>\t<variable>", where state is
 #   chained  it already passes its input on to Touchbar Claude
-#   ready    it reads its input into a variable (like input=$(cat)), so one line can be added after it
+#   ready    it reads its input into a variable (like input=$(cat) or input="$(cat)"), so one line can be added after it
 #   manual   anything else: see "Already have a status line?" in the README
 if [ "$1" = "--statusline-script" ]; then
   python3 - "$SETTINGS" <<'PY'
@@ -30,7 +30,7 @@ except Exception: print("manual\t" + script + "\t"); sys.exit()
 if "claudebar-statusline.sh" in text: print("chained\t" + script + "\t"); sys.exit()
 first = text.split("\n", 1)[0]
 is_shell = script.endswith(".sh") or re.match(r"#!.*\b(ba|z)?sh\b", first)
-m = re.search(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=\$\(cat\)[ \t]*$", text, re.M)
+m = re.search(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(?:\$\(cat\)|\"\$\(cat\)\")[ \t]*$", text, re.M)
 print(("ready" if is_shell and m else "manual") + "\t" + script + "\t" + (m.group(1) if m else ""))
 PY
   exit 0
@@ -57,7 +57,7 @@ p = sys.argv[1]
 lines = open(p).read().split("\n")
 out, skip = [], False
 for l in lines:
-    if l.startswith("# Touchbar Claude (added by install.sh"): skip = True; continue
+    if l.lstrip().startswith("# Touchbar Claude (added by install.sh"): skip = True; continue
     if skip and "claudebar-statusline.sh" in l: skip = False; continue
     skip = False
     out.append(l)
@@ -116,7 +116,7 @@ PY
     ready)
       printf 'You already have a status line (%s).\nAdd one line to it so the Touch Bar can show context and plan usage? A backup is kept. [y/N] ' "$script"
       answer=""
-      [ -r /dev/tty ] && read -r answer < /dev/tty || true
+      if { true < /dev/tty; } 2>/dev/null; then read -r answer < /dev/tty || true; fi
       case "$answer" in
         y|Y|yes|Yes)
           cp "$script" "$script.claudebar-backup"
@@ -124,9 +124,10 @@ PY
 import re, sys
 p, var = sys.argv[1], sys.argv[2]
 text = open(p).read()
-pat = re.compile(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?" + re.escape(var) + r"=\$\(cat\)[ \t]*$", re.M)
+pat = re.compile(r"^([ \t]*)(?:local[ \t]+|export[ \t]+)?" + re.escape(var) + r"=(?:\$\(cat\)|\"\$\(cat\)\")[ \t]*$", re.M)
 m = pat.search(text)
-add = ("\n# Touchbar Claude (added by install.sh; ./install.sh --uninstall removes it)\n"
+ind = m.group(1)
+add = ("\n" + ind + "# Touchbar Claude (added by install.sh; ./install.sh --uninstall removes it)\n" + ind +
        '[ -x "$HOME/.claude/claudebar/claudebar-statusline.sh" ] && printf \'%s\' "$' + var
        + '" | "$HOME/.claude/claudebar/claudebar-statusline.sh"')
 open(p, "w").write(text[:m.end()] + add + text[m.end():])
