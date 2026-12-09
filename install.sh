@@ -8,10 +8,15 @@ cd "$(dirname "$0")"
 HOOK_DIR="$HOME/.claude/claudebar"
 SETTINGS="$HOME/.claude/settings.json"
 AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
+# A status line script line that reads all its input into a variable, e.g. input=$(cat), INPUT="$(cat)",
+# local data=$(cat -), export x=$(cat /dev/stdin). Group 1 is the indentation, group 2 the variable name.
+# Used both to detect such a line and to add the Touchbar Claude line after it, so the two always agree.
+CLAUDEBAR_READ_RE='^([ \t]*)(?:(?:local|export|declare|readonly)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(?:\$\(cat(?:[ \t]+(?:-|/dev/stdin))?\)|"\$\(cat(?:[ \t]+(?:-|/dev/stdin))?\)")[ \t]*$'
+export CLAUDEBAR_READ_RE
 
 # Your own status line, if it is a shell script: prints "<state>\t<script>\t<variable>", where state is
 #   chained  it already passes its input on to Touchbar Claude
-#   ready    it reads its input into a variable (like input=$(cat) or input="$(cat)"), so one line can be added after it
+#   ready    it reads its input into a variable (see CLAUDEBAR_READ_RE above), so one line can be added after it
 #   manual   anything else: see "Already have a status line?" in the README
 if [ "$1" = "--statusline-script" ]; then
   python3 - "$SETTINGS" <<'PY'
@@ -30,8 +35,8 @@ except Exception: print("manual\t" + script + "\t"); sys.exit()
 if "claudebar-statusline.sh" in text: print("chained\t" + script + "\t"); sys.exit()
 first = text.split("\n", 1)[0]
 is_shell = script.endswith(".sh") or re.match(r"#!.*\b(ba|z)?sh\b", first)
-m = re.search(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(?:\$\(cat\)|\"\$\(cat\)\")[ \t]*$", text, re.M)
-print(("ready" if is_shell and m else "manual") + "\t" + script + "\t" + (m.group(1) if m else ""))
+m = re.search(os.environ["CLAUDEBAR_READ_RE"], text, re.M)
+print(("ready" if is_shell and m else "manual") + "\t" + script + "\t" + (m.group(2) if m else ""))
 PY
   exit 0
 fi
@@ -114,18 +119,25 @@ PY
   case "$kind" in
     chained) echo "Your status line already passes its input on to Touchbar Claude." ;;
     ready)
+      # Only ask when there is a terminal to answer in (not when run from a script or CI).
+      if ! { true < /dev/tty; } 2>/dev/null; then
+        echo "You already have a status line ($script). Run ./install.sh in Terminal to have it set up, or see \"Already have a status line?\" in the README."
+        continue
+      fi
       printf 'You already have a status line (%s).\nAdd one line to it so the Touch Bar can show context and plan usage? A backup is kept. [y/N] ' "$script"
       answer=""
-      if { true < /dev/tty; } 2>/dev/null; then read -r answer < /dev/tty || true; fi
+      read -r answer < /dev/tty || true
       case "$answer" in
-        y|Y|yes|Yes)
+        y|Y|yes|Yes|YES)
           cp "$script" "$script.claudebar-backup"
           python3 - "$script" "$var" <<'PY'
-import re, sys
+import os, re, sys
 p, var = sys.argv[1], sys.argv[2]
 text = open(p).read()
-pat = re.compile(r"^([ \t]*)(?:local[ \t]+|export[ \t]+)?" + re.escape(var) + r"=(?:\$\(cat\)|\"\$\(cat\)\")[ \t]*$", re.M)
-m = pat.search(text)
+m = next((m for m in re.finditer(os.environ["CLAUDEBAR_READ_RE"], text, re.M) if m.group(2) == var), None)
+if not m:
+    print("Couldn't find where to add the line, so", p, "was left as it is. See \"Already have a status line?\" in the README.")
+    sys.exit()
 ind = m.group(1)
 add = ("\n" + ind + "# Touchbar Claude (added by install.sh; ./install.sh --uninstall removes it)\n" + ind +
        '[ -x "$HOME/.claude/claudebar/claudebar-statusline.sh" ] && printf \'%s\' "$' + var
