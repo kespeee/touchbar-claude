@@ -71,6 +71,14 @@ check question_answered_ends_wait "$(field1)" "working"
 run working '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}'
 check meta_has_tty_line "$([ "$(sed -n 7p "$T/.claude/claudebar/meta/s1")" ] && echo ok)" "ok"
 
+# SessionStart works the tab out again (a resumed session may be in another tab): a stale line 7 is replaced.
+m="$T/.claude/claudebar/meta/s1"
+sed '7s|.*|/dev/ttysSTALE|' "$m" > "$m.x" && mv "$m.x" "$m"
+run working '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}'
+check tty_cached_between_events "$(sed -n 7p "$m")" "/dev/ttysSTALE"
+run idle '{"session_id":"s1","hook_event_name":"SessionStart","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}'
+check session_start_refreshes_tty "$([ "$(sed -n 7p "$m")" != /dev/ttysSTALE ] && echo ok)" "ok"
+
 run end '{"session_id":"s1","hook_event_name":"SessionEnd"}'
 check end_cleans "$(ls "$T/.claude/claudebar/notes/s1" "$T/.claude/claudebar/sessions/s1" 2>/dev/null)" ""
 check silent "$out_all" ""

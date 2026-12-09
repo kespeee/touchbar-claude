@@ -3,9 +3,11 @@ import Cocoa
 /// Knows which tab of Terminal / iTerm2 is in front and can bring a given tab forward, by its tty.
 /// Needs the Automation permission (macOS asks the first time).
 enum TerminalTabs {
+    /// Runs on the main thread (NSAppleScript isn't thread-safe), so each script gets 2 seconds at most:
+    /// a busy Terminal mustn't freeze the menu bar for AppleScript's default 2 minutes.
     private static func run(_ source: String) -> String? {
         var err: NSDictionary?
-        let out = NSAppleScript(source: source)?.executeAndReturnError(&err)
+        let out = NSAppleScript(source: "with timeout of 2 seconds\n\(source)\nend timeout")?.executeAndReturnError(&err)
         if let err { debugLog("AppleScript error: \(err)") }
         return err == nil ? out?.stringValue : nil
     }

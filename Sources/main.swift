@@ -106,14 +106,14 @@ final class StatusModel {
         return out
     }
 
-    /// The last 64 KB of a session's transcript (its path is line 1 of the session's meta file).
-    private static func transcriptTail(sessionId sid: String) -> String? {
+    /// The last `bytes` of a session's transcript (its path is line 1 of the session's meta file).
+    private static func transcriptTail(sessionId sid: String, bytes: UInt64 = 65_536) -> String? {
         let meta = dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
         guard let path = (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n").first,
               !path.isEmpty, let h = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? h.close() }
         let size = (try? h.seekToEnd()) ?? 0
-        try? h.seek(toOffset: size > 65_536 ? size - 65_536 : 0)
+        try? h.seek(toOffset: size > bytes ? size - bytes : 0)
         guard let data = try? h.readToEnd() else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
@@ -199,11 +199,16 @@ final class StatusModel {
         return lines.count > 6 && lines[6].hasPrefix("/dev/") ? lines[6] : nil
     }
 
-    /// The session's name from `/rename`, or "" (read from the end of its transcript's history).
+    private var names: [String: String] = [:]   // last /rename name seen, by session id
+
+    /// The session's name from `/rename`, or "". Reads only the transcript's last 1 MB (transcripts run to
+    /// hundreds of MB; Claude Code repeats the name often enough to find it there), else the last name seen.
     func sessionName(sessionId sid: String) -> String {
-        guard let path = metaLines(sid).first, !path.isEmpty,
-              let data = FileManager.default.contents(atPath: path) else { return "" }
-        return lastCustomTitle(in: String(decoding: data, as: UTF8.self))
+        if let tail = Self.transcriptTail(sessionId: sid, bytes: 1 << 20) {
+            let found = lastCustomTitle(in: tail)
+            if !found.isEmpty { names[sid] = found }
+        }
+        return names[sid] ?? ""
     }
 
     private func metaLines(_ sid: String) -> [String] {
@@ -583,8 +588,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if let host = model.hostApp(sessionId: id) {
                 let isFront = host.processIdentifier == front
                 let frontTTY = isFront ? host.bundleIdentifier.flatMap { TerminalTabs.frontTTY(bundleId: $0) } : nil
-                let looking = isLookingAtSession(hostIsFront: isFront, sessionTTY: model.tty(sessionId: id), frontTTY: frontTTY)
-                debugLog("event \(e.kind) \(id.prefix(8)) hostFront=\(isFront) sessionTTY=\(model.tty(sessionId: id) ?? "nil") frontTTY=\(frontTTY ?? "nil") quiet=\(looking)")
+                let sessionTTY = model.tty(sessionId: id)
+                let looking = isLookingAtSession(hostIsFront: isFront, sessionTTY: sessionTTY, frontTTY: frontTTY)
+                debugLog("event \(e.kind) \(id.prefix(8)) hostFront=\(isFront) sessionTTY=\(sessionTTY ?? "nil") frontTTY=\(frontTTY ?? "nil") quiet=\(looking)")
                 if looking { continue }
             } else { debugLog("event \(e.kind) \(id.prefix(8)) no host app found") }
             let label = sessionLabel(name: model.sessionName(sessionId: id), project: model.project(sessionId: id))
@@ -632,13 +638,3 @@ app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
 
-
-/// Appends a line to ~/.claude/claudebar/debug.log, only if a file named `debug` exists next to it (touch it to turn on).
-func debugLog(_ line: String) {
-    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar")
-    guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("debug").path) else { return }
-    let url = dir.appendingPathComponent("debug.log")
-    let text = "\(Date()) \(line)\n"
-    if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
-    else { try? text.write(to: url, atomically: true, encoding: .utf8) }
-}

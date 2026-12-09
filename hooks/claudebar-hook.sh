@@ -33,9 +33,11 @@ cwd=$(field cwd); case "$cwd" in *"Could not extract"*) cwd="" ;; esac
 if [ -n "$transcript" ] && [ "$state" != "end" ]; then
   mkdir -p "$meta" 2>/dev/null
   # Lines 3-4: the app hosting this session (so tapping the bar can bring it forward).
-  # Worked out once per session: bundle id the app passed down, and our ancestor pids.
-  app=""; chain=""
-  if [ -f "$meta/$sid" ]; then
+  # Worked out once per session (again on SessionStart: a resumed session may run in another tab or app):
+  # bundle id the app passed down, and our ancestor pids.
+  app=""; chain=""; fresh=""
+  [ "$event" = "SessionStart" ] && fresh=1
+  if [ -f "$meta/$sid" ] && [ -z "$fresh" ]; then
     app=$(sed -n 3p "$meta/$sid"); chain=$(sed -n 4p "$meta/$sid")
   fi
   if [ -z "$chain" ]; then
@@ -61,7 +63,7 @@ GIT
   fi
   # Line 7: the terminal device this session runs on ("-" if none), so the app can tell which tab it is.
   tty=""
-  [ -f "$meta/$sid" ] && tty=$(sed -n 7p "$meta/$sid")
+  [ -f "$meta/$sid" ] && [ -z "$fresh" ] && tty=$(sed -n 7p "$meta/$sid")
   if [ -z "$tty" ]; then
     tty="-"
     for p in $chain; do
