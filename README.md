@@ -82,6 +82,8 @@ If you use your own status line, see [Already have a status line?](#already-have
 
 *Added in this fork.* The mascot also lives in the macOS menu bar, and pops a pixel speech bubble out of it when a session needs you:
 
+<img width="900" alt="Menu bar bubbles: a question, a permission prompt and a finished turn pop out of the mascot, stack, and fan out on hover" src="docs/bubbles.webp" />
+
 - **QUESTION · "Psst! *project* has a question for you"**: Claude asked you something (AskUserQuestion).
 - **NEEDS YOUR OK · "Hey! *project* wants to run something"**: a permission prompt is waiting.
 - **DONE · 4m 12s · "Ta-da! *project* is finished"**: a turn that took 20 seconds or more has finished, with Claude's last message.
