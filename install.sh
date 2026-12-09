@@ -9,6 +9,33 @@ HOOK_DIR="$HOME/.claude/claudebar"
 SETTINGS="$HOME/.claude/settings.json"
 AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
 
+# Your own status line, if it is a shell script: prints "<state>\t<script>\t<variable>", where state is
+#   chained  it already passes its input on to Touchbar Claude
+#   ready    it reads its input into a variable (like input=$(cat)), so one line can be added after it
+#   manual   anything else: see "Already have a status line?" in the README
+if [ "$1" = "--statusline-script" ]; then
+  python3 - "$SETTINGS" <<'PY'
+import json, os, re, shlex, sys
+try: cmd = json.load(open(sys.argv[1])).get("statusLine", {}).get("command", "")
+except Exception: sys.exit()
+if not cmd or "claudebar" in cmd: sys.exit()
+try: words = shlex.split(cmd)
+except ValueError: words = cmd.split()
+shells = {"sh", "bash", "zsh", "/bin/sh", "/bin/bash", "/bin/zsh"}
+if words and words[0] in shells: words = words[1:]
+if not words: sys.exit()
+script = os.path.expanduser(os.path.expandvars(words[0]))
+try: text = open(script).read()
+except Exception: print("manual\t" + script + "\t"); sys.exit()
+if "claudebar-statusline.sh" in text: print("chained\t" + script + "\t"); sys.exit()
+first = text.split("\n", 1)[0]
+is_shell = script.endswith(".sh") or re.match(r"#!.*\b(ba|z)?sh\b", first)
+m = re.search(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=\$\(cat\)[ \t]*$", text, re.M)
+print(("ready" if is_shell and m else "manual") + "\t" + script + "\t" + (m.group(1) if m else ""))
+PY
+  exit 0
+fi
+
 if [ "$1" = "--uninstall" ]; then
   python3 - "$SETTINGS" remove <<'PY'
 import json, sys
@@ -22,6 +49,22 @@ if not hooks: s.pop("hooks", None)
 if "claudebar" in s.get("statusLine", {}).get("command", ""): s.pop("statusLine")
 json.dump(s, open(p, "w"), indent=2)
 PY
+  ./install.sh --statusline-script 2>/dev/null | while IFS="$(printf '\t')" read -r kind script var; do
+    [ "$kind" = "chained" ] || continue
+    python3 - "$script" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().split("\n")
+out, skip = [], False
+for l in lines:
+    if l.startswith("# Touchbar Claude (added by install.sh"): skip = True; continue
+    if skip and "claudebar-statusline.sh" in l: skip = False; continue
+    skip = False
+    out.append(l)
+open(p, "w").write("\n".join(out))
+print("Removed Touchbar Claude from", p)
+PY
+  done
   launchctl unload "$AGENT" 2>/dev/null || true
   rm -f "$AGENT"; pkill -x TouchbarClaude || true
   rm -rf "$HOOK_DIR"
@@ -61,11 +104,40 @@ for ev, matcher, st in wanted:
 # Status line: only claim it if you don't already have one (it prints nothing).
 if "statusLine" not in s:
     s["statusLine"] = {"type": "command", "command": '"$HOME/.claude/claudebar/claudebar-statusline.sh"'}
-elif "claudebar" not in s["statusLine"].get("command", ""):
-    print("You already have a statusLine, so plan usage % won't be shown on the Touch Bar.")
 json.dump(s, open(p, "w"), indent=2)
 print("Hooks installed in", p)
 PY
+
+# Already have a status line? It can pass what Claude Code sends it on to Touchbar Claude too,
+# so the context limit and plan usage still show up on the Touch Bar.
+./install.sh --statusline-script | while IFS="$(printf '\t')" read -r kind script var; do
+  case "$kind" in
+    chained) echo "Your status line already passes its input on to Touchbar Claude." ;;
+    ready)
+      printf 'You already have a status line (%s).\nAdd one line to it so the Touch Bar can show context and plan usage? A backup is kept. [y/N] ' "$script"
+      answer=""
+      [ -r /dev/tty ] && read -r answer < /dev/tty || true
+      case "$answer" in
+        y|Y|yes|Yes)
+          cp "$script" "$script.claudebar-backup"
+          python3 - "$script" "$var" <<'PY'
+import re, sys
+p, var = sys.argv[1], sys.argv[2]
+text = open(p).read()
+pat = re.compile(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?" + re.escape(var) + r"=\$\(cat\)[ \t]*$", re.M)
+m = pat.search(text)
+add = ("\n# Touchbar Claude (added by install.sh; ./install.sh --uninstall removes it)\n"
+       '[ -x "$HOME/.claude/claudebar/claudebar-statusline.sh" ] && printf \'%s\' "$' + var
+       + '" | "$HOME/.claude/claudebar/claudebar-statusline.sh"')
+open(p, "w").write(text[:m.end()] + add + text[m.end():])
+print("Added Touchbar Claude to", p, "(backup:", p + ".claudebar-backup)")
+PY
+          ;;
+        *) echo "Left it as it is. To add it yourself, see \"Already have a status line?\" in the README." ;;
+      esac ;;
+    manual) echo "You already have a status line, so context and plan usage won't show on the Touch Bar. See \"Already have a status line?\" in the README." ;;
+  esac
+done
 
 if [ "$1" = "--login" ]; then
   mkdir -p "$HOME/Library/LaunchAgents"

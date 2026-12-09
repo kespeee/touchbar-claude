@@ -100,9 +100,9 @@ To have it start on its own every time you log in, run this once instead:
 
 ### Already have a status line?
 
-The installer leaves your status line in place, so the context limit and usage won't show on the Touch Bar.
+The installer leaves your status line in place. If it's a shell script that reads its input with a line like `input=$(cat)`, the installer offers to add one line after it, so the context limit and usage still show on the Touch Bar. It keeps a backup, and `./install.sh --uninstall` takes the line out again.
 
-To get both, add this near the top of your status line script:
+To add it yourself instead, put this near the top of your status line script:
 
 ```bash
 input=$(cat)
