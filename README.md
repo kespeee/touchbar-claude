@@ -114,18 +114,16 @@ To have it start on its own every time you log in, run this once instead:
 
 ### Already have a status line?
 
-The installer leaves your status line in place, so the context limit and usage won't show on the Touch Bar.
+If it's a shell script, run `./install.sh` in Terminal and type `y` when it asks to add a line to it. That way the context limit and usage still show on the Touch Bar. It keeps a backup, and `./install.sh --uninstall` takes the line out again.
 
-To get both, add this near the top of your status line script:
+To add it yourself instead, put this near the top of your status line script:
 
 ```bash
 input=$(cat)
 [ -x "$HOME/.claude/claudebar/claudebar-statusline.sh" ] && printf '%s' "$input" | "$HOME/.claude/claudebar/claudebar-statusline.sh"
 ```
 
-If your script already has a line like `input=$(cat)`, add only the second line below it, using your own variable name. This works for shell scripts (bash, zsh or sh).
-
-Thanks to [@TheIrrelevant](https://github.com/TheIrrelevant) for the tip!
+If your script already has a line like `input=$(cat)`, add only the second line below it, using your own variable name.
 
 <br>
 
