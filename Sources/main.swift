@@ -47,7 +47,7 @@ final class StatusModel {
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/sessions")
     static let doneHold: Double = 60         // wave the flag this long, then go back to idle
-    static let staleWorking: Double = 20 * 60
+    static let staleWorking: Double = staleWorkingAfter
 
     private(set) var mood: Mood = .idle
     private(set) var animStart = CACurrentMediaTime()
@@ -232,8 +232,12 @@ final class StatusModel {
     /// Claude Code doesn't always remove its session file, so ended sessions would otherwise linger.
     func isAlive(sessionId sid: String) -> Bool {
         let lines = metaLines(sid)
-        guard lines.count > 3, let pid = lines[3].split(separator: " ").first.flatMap({ pid_t($0) }) else { return true }
-        return kill(pid, 0) == 0 || errno == EPERM
+        let chain = (lines.count > 3 ? lines[3] : "").split(separator: " ").compactMap { pid_t($0) }
+        return sessionAlive(chain: chain) { pid in
+            guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
+            var buf = [CChar](repeating: 0, count: 4096)
+            return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+        }
     }
 
     /// Project name the hook recorded for this session, or "" if unknown.
@@ -595,7 +599,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func listNow() -> (rows: [ListRow], folded: [ListRow]) {
         let inputs = model.sessions.filter { model.isAlive(sessionId: $0.id) }.map {
-            ListInput(id: $0.id, label: listLabels[$0.id] ?? "", state: $0.state, since: $0.since, workStart: $0.workStart, tool: $0.tool)
+            ListInput(id: $0.id, label: listLabels[$0.id] ?? "", state: $0.state, since: $0.since, workStart: $0.workStart,
+                      updated: $0.updated, tool: $0.tool)
         }
         return sessionList(inputs, now: Date().timeIntervalSince1970)
     }

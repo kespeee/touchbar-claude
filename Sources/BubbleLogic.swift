@@ -239,6 +239,9 @@ enum RowState: Int, Comparable {
 
 /// A finished session reads as "Done" this long, then as idle.
 let listDoneFor: Double = 30 * 60
+/// A `working` session with no update for this long was interrupted (Esc sends no hook): idle.
+/// Same as StatusModel.staleWorking.
+let staleWorkingAfter: Double = 20 * 60
 /// Up to this many sessions every one gets a row; past it, idle ones fold into a submenu.
 let listMaxRows = 8
 
@@ -249,6 +252,7 @@ struct ListInput {
     let state: String   // as in the session file: working, waiting, done, idle
     let since: Double
     let workStart: Double
+    let updated: Double
     let tool: String
 }
 
@@ -259,10 +263,10 @@ struct ListRow: Equatable {
     let subtitle: String
 }
 
-func rowState(state: String, tool: String, since: Double, now: Double) -> RowState {
+func rowState(state: String, tool: String, since: Double, updated: Double, now: Double) -> RowState {
     switch state {
     case "waiting": return NeedKind(tool: tool) == .question ? .question : .permission
-    case "working": return .working
+    case "working": return now - updated < staleWorkingAfter ? .working : .idle
     case "done": return now - since < listDoneFor ? .done : .idle
     default: return .idle
     }
@@ -287,11 +291,31 @@ func rowSubtitle(_ state: RowState, since: Double, workStart: Double, tool: Stri
     }
 }
 
+/// Whether a session's Claude process is still running, from the pids the hook recorded (its own
+/// parent first, then up to the terminal) and a way to look one up: nil if gone, else its executable path.
+/// The first pid is normally Claude itself. If the hook ran through a shell that has since exited,
+/// a live Claude further up still counts; a live shell, terminal or app alone does not (they outlive Claude).
+func sessionAlive(chain: [Int32], process: (Int32) -> String?) -> Bool {
+    guard let first = chain.first else { return true }   // unknown: show it
+    if process(first) != nil { return true }
+    return chain.dropFirst().contains { pid in
+        process(pid).map(isClaudeCLI) ?? false
+    }
+}
+
+/// The Claude Code CLI: ~/.local/share/claude/versions/2.1.345 (the native install), a `claude`
+/// binary, or node running the npm package. Not an app such as the Claude desktop app.
+func isClaudeCLI(path: String) -> Bool {
+    guard !path.contains(".app/") else { return false }
+    let name = (path as NSString).lastPathComponent
+    return name == "claude" || name == "node" || path.contains("/claude/versions/")
+}
+
 /// The menu's rows, most urgent first: requests longest-waiting first, everything else newest first.
 /// With more than `maxRows` sessions, idle ones come back separately (oldest last) for a submenu.
 func sessionList(_ items: [ListInput], now: Double, maxRows: Int = listMaxRows) -> (rows: [ListRow], folded: [ListRow]) {
     let rows = items.map { i -> (row: ListRow, since: Double) in
-        let st = rowState(state: i.state, tool: i.tool, since: i.since, now: now)
+        let st = rowState(state: i.state, tool: i.tool, since: i.since, updated: i.updated, now: now)
         let title = i.label.isEmpty ? "Claude session" : i.label
         return (ListRow(id: i.id, state: st, title: title,
                         subtitle: rowSubtitle(st, since: i.since, workStart: i.workStart, tool: i.tool, now: now)), i.since)

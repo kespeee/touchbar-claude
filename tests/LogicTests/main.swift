@@ -205,12 +205,26 @@ check("labelSame", sessionLabel(name: "x", project: "x") == "x")
 // Session list
 check("shortDuration", shortDuration(45) == "45s" && shortDuration(130) == "2m" && shortDuration(3600) == "1h" && shortDuration(3900) == "1h 5m" && shortDuration(-3) == "0s")
 check("rowStates",
-      rowState(state: "waiting", tool: "Bash", since: 0, now: 10) == .permission &&
-      rowState(state: "waiting", tool: "AskUserQuestion", since: 0, now: 10) == .question &&
-      rowState(state: "working", tool: "", since: 0, now: 10) == .working &&
-      rowState(state: "idle", tool: "", since: 0, now: 10) == .idle)
-check("doneGoesIdle", rowState(state: "done", tool: "", since: 1000, now: 1000 + 60) == .done &&
-      rowState(state: "done", tool: "", since: 1000, now: 1000 + listDoneFor + 1) == .idle)
+      rowState(state: "waiting", tool: "Bash", since: 0, updated: 0, now: 10) == .permission &&
+      rowState(state: "waiting", tool: "AskUserQuestion", since: 0, updated: 0, now: 10) == .question &&
+      rowState(state: "working", tool: "", since: 0, updated: 0, now: 10) == .working &&
+      rowState(state: "idle", tool: "", since: 0, updated: 0, now: 10) == .idle)
+check("staleWorkingGoesIdle", rowState(state: "working", tool: "Bash", since: 0, updated: 1000, now: 1000 + staleWorkingAfter) == .idle)
+do {
+    let procs: [Int32: String] = [20: "/Users/a/.local/share/claude/versions/2.1.345", 30: "/bin/zsh", 40: "/usr/bin/login",
+                                  50: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", 60: "/opt/homebrew/bin/node",
+                                  70: "/Applications/Claude.app/Contents/MacOS/Claude"]
+    let look = { (p: Int32) in procs[p] }
+    check("aliveFirstPid", sessionAlive(chain: [20, 30, 40, 50], process: look))
+    check("aliveBehindExitedShell", sessionAlive(chain: [10, 20, 30, 50], process: look))
+    check("aliveNode", sessionAlive(chain: [10, 60, 30], process: look))
+    check("endedEvenThoughTerminalLives", !sessionAlive(chain: [10, 30, 40, 50], process: look))
+    check("unknownChainShown", sessionAlive(chain: [], process: look))
+    check("desktopAppDoesNotCount", !sessionAlive(chain: [10, 70], process: look))
+    check("claudeBinary", isClaudeCLI(path: "/usr/local/bin/claude") && !isClaudeCLI(path: "/bin/zsh"))
+}
+check("doneGoesIdle", rowState(state: "done", tool: "", since: 1000, updated: 1000, now: 1000 + 60) == .done &&
+      rowState(state: "done", tool: "", since: 1000, updated: 1000, now: 1000 + listDoneFor + 1) == .idle)
 check("subtitles",
       rowSubtitle(.permission, since: 100, workStart: 0, tool: "Bash", now: 225) == "Needs your OK · 2m" &&
       rowSubtitle(.question, since: 100, workStart: 0, tool: "", now: 130) == "Has a question · 30s" &&
@@ -220,7 +234,7 @@ check("subtitles",
       rowSubtitle(.working, since: 300, workStart: 100, tool: "Bash", now: 290))
 do {
     func inp(_ id: String, _ state: String, _ since: Double, _ tool: String = "Bash", label: String = "") -> ListInput {
-        ListInput(id: id, label: label.isEmpty ? id : label, state: state, since: since, workStart: since, tool: tool)
+        ListInput(id: id, label: label.isEmpty ? id : label, state: state, since: since, workStart: since, updated: since, tool: tool)
     }
     let now = 10_000.0
     let items = [inp("idleOld", "idle", 100), inp("work", "working", 9000), inp("done", "done", 9500),
@@ -233,7 +247,7 @@ do {
     let f = sessionList(many, now: now)
     check("listFoldsIdle", f.rows.map(\.id) == ["okOld", "okNew", "ask", "done", "w2", "work"] &&
           f.folded.map(\.id) == ["idleNew", "staleDone", "idleOld", "i3"], "\(f.rows.map(\.id)) \(f.folded.map(\.id))")
-    check("listUnnamed", sessionList([inp("x", "idle", 1, label: "")].map { ListInput(id: $0.id, label: "", state: $0.state, since: 1, workStart: 0, tool: "") }, now: now).rows.first?.title == "Claude session")
+    check("listUnnamed", sessionList([inp("x", "idle", 1, label: "")].map { ListInput(id: $0.id, label: "", state: $0.state, since: 1, workStart: 0, updated: 1, tool: "") }, now: now).rows.first?.title == "Claude session")
     check("listEmpty", sessionList([], now: now).rows.isEmpty)
 }
 

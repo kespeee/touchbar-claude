@@ -103,7 +103,7 @@ Bubbles say what's going on but never take focus. Click one to jump to its sessi
  ◯  alish                        Idle · 1h
 ```
 
-Requests come first, longest-waiting on top, then finished turns, then sessions at work, then idle ones. The dots match the bubbles: amber needs your OK, blue has a question, green is done. A finished session counts as idle after 30 minutes. Click a row, or press ⌘1–⌘9 while the menu is open, to jump to that session (and its tab in Terminal and iTerm2). Times tick while the menu is open, and rows keep their place until you open it again. Sessions whose Claude process has ended are left out. With more than 8 sessions, the idle ones fold into an **idle sessions** submenu at the bottom. The Touch Bar options live in the **Touch Bar** submenu.
+Requests come first, longest-waiting on top, then finished turns, then sessions at work, then idle ones. The dots match the bubbles: amber needs your OK, blue has a question, green is done. A finished session counts as idle after 30 minutes, and one interrupted mid-work (Esc) after 20. Click a row, or press ⌘1–⌘9 while the menu is open, to jump to that session (and its tab in Terminal and iTerm2). Times tick while the menu is open, and rows keep their place until you open it again. Sessions whose Claude process has ended are left out. With more than 8 sessions, the idle ones fold into an **idle sessions** submenu at the bottom. The Touch Bar options live in the **Touch Bar** submenu.
 
 <br>
 
