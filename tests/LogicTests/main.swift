@@ -202,4 +202,39 @@ check("labelNamed", sessionLabel(name: "stuff", project: "afisha-proto") == "stu
 check("labelUnnamed", sessionLabel(name: "", project: "afisha-proto") == "afisha-proto")
 check("labelSame", sessionLabel(name: "x", project: "x") == "x")
 
+// Session list
+check("shortDuration", shortDuration(45) == "45s" && shortDuration(130) == "2m" && shortDuration(3600) == "1h" && shortDuration(3900) == "1h 5m" && shortDuration(-3) == "0s")
+check("rowStates",
+      rowState(state: "waiting", tool: "Bash", since: 0, now: 10) == .permission &&
+      rowState(state: "waiting", tool: "AskUserQuestion", since: 0, now: 10) == .question &&
+      rowState(state: "working", tool: "", since: 0, now: 10) == .working &&
+      rowState(state: "idle", tool: "", since: 0, now: 10) == .idle)
+check("doneGoesIdle", rowState(state: "done", tool: "", since: 1000, now: 1000 + 60) == .done &&
+      rowState(state: "done", tool: "", since: 1000, now: 1000 + listDoneFor + 1) == .idle)
+check("subtitles",
+      rowSubtitle(.permission, since: 100, workStart: 0, tool: "Bash", now: 225) == "Needs your OK · 2m" &&
+      rowSubtitle(.question, since: 100, workStart: 0, tool: "", now: 130) == "Has a question · 30s" &&
+      rowSubtitle(.done, since: 100, workStart: 0, tool: "", now: 820) == "Done · 12m ago" &&
+      rowSubtitle(.working, since: 300, workStart: 100, tool: "Bash", now: 290) == "Running a command · 3m" &&
+      rowSubtitle(.idle, since: 0, workStart: 0, tool: "", now: 9) == "Idle",
+      rowSubtitle(.working, since: 300, workStart: 100, tool: "Bash", now: 290))
+do {
+    func inp(_ id: String, _ state: String, _ since: Double, _ tool: String = "Bash", label: String = "") -> ListInput {
+        ListInput(id: id, label: label.isEmpty ? id : label, state: state, since: since, workStart: since, tool: tool)
+    }
+    let now = 10_000.0
+    let items = [inp("idleOld", "idle", 100), inp("work", "working", 9000), inp("done", "done", 9500),
+                 inp("ask", "waiting", 9900, "AskUserQuestion"), inp("okNew", "waiting", 9950), inp("okOld", "waiting", 9800),
+                 inp("idleNew", "idle", 5000), inp("staleDone", "done", 200)]
+    let r = sessionList(items, now: now)
+    check("listOrder", r.rows.map(\.id) == ["okOld", "okNew", "ask", "done", "work", "idleNew", "staleDone", "idleOld"] && r.folded.isEmpty,
+          "\(r.rows.map(\.id))")
+    let many = items + [inp("w2", "working", 9990), inp("i3", "idle", 50)]
+    let f = sessionList(many, now: now)
+    check("listFoldsIdle", f.rows.map(\.id) == ["okOld", "okNew", "ask", "done", "w2", "work"] &&
+          f.folded.map(\.id) == ["idleNew", "staleDone", "idleOld", "i3"], "\(f.rows.map(\.id)) \(f.folded.map(\.id))")
+    check("listUnnamed", sessionList([inp("x", "idle", 1, label: "")].map { ListInput(id: $0.id, label: "", state: $0.state, since: 1, workStart: 0, tool: "") }, now: now).rows.first?.title == "Claude session")
+    check("listEmpty", sessionList([], now: now).rows.isEmpty)
+}
+
 exit(failures == 0 ? 0 : 1)

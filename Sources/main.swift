@@ -228,6 +228,14 @@ final class StatusModel {
         return nil
     }
 
+    /// False once the session's Claude process (the first pid the hook recorded) is gone; true if unknown.
+    /// Claude Code doesn't always remove its session file, so ended sessions would otherwise linger.
+    func isAlive(sessionId sid: String) -> Bool {
+        let lines = metaLines(sid)
+        guard lines.count > 3, let pid = lines[3].split(separator: " ").first.flatMap({ pid_t($0) }) else { return true }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
     /// Project name the hook recorded for this session, or "" if unknown.
     func project(sessionId sid: String) -> String {
         let lines = metaLines(sid)
@@ -298,19 +306,7 @@ final class StatusModel {
         }
     }
 
-    static func label(for tool: String) -> String {
-        switch tool {
-        case "": return "Thinking"
-        case "Bash", "BashOutput", "KillShell": return "Running a command"
-        case "Edit", "MultiEdit", "Write", "NotebookEdit": return "Editing files"
-        case "Read": return "Reading files"
-        case "Grep", "Glob", "LS": return "Searching the code"
-        case "WebFetch", "WebSearch": return "Browsing the web"
-        case "Task", "Agent": return "Running a subagent"
-        case "TodoWrite": return "Planning"
-        default: return tool.hasPrefix("mcp__") ? "Using a tool" : tool
-        }
-    }
+    static func label(for tool: String) -> String { activityLabel(tool: tool) }
 
     static func duration(_ s: Double) -> String { formatDuration(s) }
 }
@@ -395,7 +391,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     var fullView: MascotView!
     var statusItem: NSStatusItem!
     var timer: Timer?
-    let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let tracker = NeedTracker()
     var bubbles: BubbleController!
 
@@ -535,38 +530,149 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusItem.button?.image = Self.menuIcon(model.scene())
         let menu = NSMenu()
         menu.delegate = self
-        statusLine.isEnabled = false
-        menu.addItem(statusLine)
+        // The session rows go right under this header; menuWillOpen fills them in.
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: "Sessions"))
+        } else {
+            menu.addItem(withTitle: "Sessions", action: nil, keyEquivalent: "").isEnabled = false
+        }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Show on Touch Bar", action: #selector(showBar), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Hide from Touch Bar", action: #selector(hideBar), keyEquivalent: "").target = self
-        keepItem.action = #selector(toggleKeep(_:))
-        keepItem.target = self
-        keepItem.state = keepShowing ? .on : .off
-        menu.addItem(keepItem)
-        let auto = menu.addItem(withTitle: "Pop up when status changes", action: #selector(toggleAuto(_:)), keyEquivalent: "")
-        auto.target = self
-        auto.state = autoShow ? .on : .off
         let bubbleItem = menu.addItem(withTitle: "Show bubbles", action: #selector(toggleBubbles(_:)), keyEquivalent: "")
         bubbleItem.target = self
         bubbleItem.state = showBubbles ? .on : .off
-        menu.addItem(.separator())
+
+        // Touch Bar settings live in a submenu: Macs without a Touch Bar have no use for them.
+        let tb = NSMenu()
+        tb.addItem(withTitle: "Show on Touch Bar", action: #selector(showBar), keyEquivalent: "").target = self
+        tb.addItem(withTitle: "Hide from Touch Bar", action: #selector(hideBar), keyEquivalent: "").target = self
+        keepItem.action = #selector(toggleKeep(_:))
+        keepItem.target = self
+        keepItem.state = keepShowing ? .on : .off
+        tb.addItem(keepItem)
+        let auto = tb.addItem(withTitle: "Pop up when status changes", action: #selector(toggleAuto(_:)), keyEquivalent: "")
+        auto.target = self
+        auto.state = autoShow ? .on : .off
+        tb.addItem(.separator())
         let previewMenu = NSMenu()
         for (title, m) in [("Idle", Mood.idle), ("Building", .working), ("Needs you", .waiting), ("Done + flag", .done)] {
             let it = previewMenu.addItem(withTitle: title, action: #selector(preview(_:)), keyEquivalent: "")
             it.target = self
             it.representedObject = m.rawValue
         }
-        let p = menu.addItem(withTitle: "Preview animation", action: nil, keyEquivalent: "")
-        menu.setSubmenu(previewMenu, for: p)
+        tb.setSubmenu(previewMenu, for: tb.addItem(withTitle: "Preview animation", action: nil, keyEquivalent: ""))
+        menu.setSubmenu(tb, for: menu.addItem(withTitle: "Touch Bar", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Touchbar Claude", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
     }
 
+    // MARK: Session list
+
+    private var listItems: [NSMenuItem] = []           // rows, the idle fold and the empty line now in the menu
+    private var rowItems: [String: NSMenuItem] = [:]   // by session id, for the live refresh
+    private var listLabels: [String: String] = [:]     // names read when the menu opened
+    private var listTimer: Timer?
+
     func menuWillOpen(_ menu: NSMenu) {
-        let s = model.scene()
-        statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
+        guard menu === statusItem.menu else { return }
+        model.tick()
+        // Names come from the transcript tail: read once per opening, not every refresh.
+        listLabels = Dictionary(uniqueKeysWithValues: model.sessions.map {
+            ($0.id, sessionLabel(name: model.sessionName(sessionId: $0.id), project: model.project(sessionId: $0.id)))
+        })
+        buildList(in: menu)
+        // Times tick while the menu is open. The order stays put, so rows don't move under the pointer.
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshList() }
+        RunLoop.main.add(t, forMode: .eventTracking)
+        listTimer = t
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === statusItem.menu else { return }
+        listTimer?.invalidate()
+        listTimer = nil
+    }
+
+    private func listNow() -> (rows: [ListRow], folded: [ListRow]) {
+        let inputs = model.sessions.filter { model.isAlive(sessionId: $0.id) }.map {
+            ListInput(id: $0.id, label: listLabels[$0.id] ?? "", state: $0.state, since: $0.since, workStart: $0.workStart, tool: $0.tool)
+        }
+        return sessionList(inputs, now: Date().timeIntervalSince1970)
+    }
+
+    private func buildList(in menu: NSMenu) {
+        listItems.forEach { menu.removeItem($0) }
+        listItems = []
+        rowItems = [:]
+        let (rows, folded) = listNow()
+        var items: [NSMenuItem] = []
+        for (i, r) in rows.enumerated() {
+            items.append(rowItem(r, key: i < 9 ? "\(i + 1)" : ""))
+        }
+        if !folded.isEmpty {
+            let sub = NSMenu()
+            folded.forEach { sub.addItem(rowItem($0, key: "")) }
+            let fold = NSMenuItem(title: "\(folded.count) idle sessions", action: nil, keyEquivalent: "")
+            fold.image = Self.dot(.idle)
+            fold.submenu = sub
+            items.append(fold)
+        }
+        if rows.isEmpty && folded.isEmpty {
+            let empty = NSMenuItem(title: "No Claude sessions", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            items.append(empty)
+        }
+        for (i, it) in items.enumerated() { menu.insertItem(it, at: 1 + i) }   // after the header
+        listItems = items
+    }
+
+    private func rowItem(_ r: ListRow, key: String) -> NSMenuItem {
+        let it = NSMenuItem(title: r.title, action: #selector(jumpToSession(_:)), keyEquivalent: key)
+        it.target = self
+        it.representedObject = r.id
+        apply(r, to: it)
+        rowItems[r.id] = it
+        return it
+    }
+
+    private func apply(_ r: ListRow, to it: NSMenuItem) {
+        it.image = Self.dot(r.state)
+        if #available(macOS 14.4, *) {
+            it.title = r.title
+            it.subtitle = r.subtitle
+        } else {
+            it.title = "\(r.title) — \(r.subtitle)"
+        }
+    }
+
+    private func refreshList() {
+        model.tick()
+        let (rows, folded) = listNow()
+        for r in rows + folded { if let it = rowItems[r.id] { apply(r, to: it) } }
+    }
+
+    @objc private func jumpToSession(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        model.activate(sessionId: id)
+    }
+
+    /// The row's dot, in the bubbles' colours: amber needs your OK, blue a question, green done.
+    private static var dots: [RowState: NSImage] = [:]
+    static func dot(_ s: RowState) -> NSImage {
+        if let d = dots[s] { return d }
+        let img = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { r in
+            let p = NSBezierPath(ovalIn: r.insetBy(dx: 1.5, dy: 1.5))
+            switch s {
+            case .permission: accent(.permission).tag.setFill(); p.fill()
+            case .question: accent(.question).tag.setFill(); p.fill()
+            case .done: accent(.done).tag.setFill(); p.fill()
+            case .working: NSColor.secondaryLabelColor.setFill(); p.fill()
+            case .idle: NSColor.tertiaryLabelColor.setStroke(); p.lineWidth = 1.2; p.stroke()
+            }
+            return true
+        }
+        dots[s] = img
+        return img
     }
 
     @objc private func toggleBubbles(_ sender: NSMenuItem) {

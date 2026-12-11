@@ -213,3 +213,96 @@ func sessionLabel(name: String, project: String) -> String {
     if name.isEmpty || name == project { return project }
     return project.isEmpty ? name : "\(name) · \(project)"
 }
+
+/// What a working session is doing, from the tool it's running.
+func activityLabel(tool: String) -> String {
+    switch tool {
+    case "": return "Thinking"
+    case "Bash", "BashOutput", "KillShell": return "Running a command"
+    case "Edit", "MultiEdit", "Write", "NotebookEdit": return "Editing files"
+    case "Read": return "Reading files"
+    case "Grep", "Glob", "LS": return "Searching the code"
+    case "WebFetch", "WebSearch": return "Browsing the web"
+    case "Task", "Agent": return "Running a subagent"
+    case "TodoWrite": return "Planning"
+    default: return tool.hasPrefix("mcp__") ? "Using a tool" : tool
+    }
+}
+
+// MARK: Session list (the menu bar menu)
+
+/// A row's state, most urgent first: the list is sorted in this order.
+enum RowState: Int, Comparable {
+    case permission, question, done, working, idle
+    static func < (a: RowState, b: RowState) -> Bool { a.rawValue < b.rawValue }
+}
+
+/// A finished session reads as "Done" this long, then as idle.
+let listDoneFor: Double = 30 * 60
+/// Up to this many sessions every one gets a row; past it, idle ones fold into a submenu.
+let listMaxRows = 8
+
+/// One session as the list needs it.
+struct ListInput {
+    let id: String
+    let label: String   // sessionLabel(name:project:)
+    let state: String   // as in the session file: working, waiting, done, idle
+    let since: Double
+    let workStart: Double
+    let tool: String
+}
+
+struct ListRow: Equatable {
+    let id: String
+    let state: RowState
+    let title: String
+    let subtitle: String
+}
+
+func rowState(state: String, tool: String, since: Double, now: Double) -> RowState {
+    switch state {
+    case "waiting": return NeedKind(tool: tool) == .question ? .question : .permission
+    case "working": return .working
+    case "done": return now - since < listDoneFor ? .done : .idle
+    default: return .idle
+    }
+}
+
+/// "45s", "2m", "1h 5m": coarser than formatDuration, since the list ticks once a second.
+func shortDuration(_ s: Double) -> String {
+    let s = Int(max(0, s))
+    if s < 60 { return "\(s)s" }
+    if s < 3600 { return "\(s / 60)m" }
+    let m = s % 3600 / 60
+    return m == 0 ? "\(s / 3600)h" : "\(s / 3600)h \(m)m"
+}
+
+func rowSubtitle(_ state: RowState, since: Double, workStart: Double, tool: String, now: Double) -> String {
+    switch state {
+    case .permission: return "Needs your OK · \(shortDuration(now - since))"
+    case .question: return "Has a question · \(shortDuration(now - since))"
+    case .done: return "Done · \(shortDuration(now - since)) ago"
+    case .working: return "\(activityLabel(tool: tool)) · \(shortDuration(now - (workStart > 0 ? workStart : since)))"
+    case .idle: return since > 0 ? "Idle · \(shortDuration(now - since))" : "Idle"
+    }
+}
+
+/// The menu's rows, most urgent first: requests longest-waiting first, everything else newest first.
+/// With more than `maxRows` sessions, idle ones come back separately (oldest last) for a submenu.
+func sessionList(_ items: [ListInput], now: Double, maxRows: Int = listMaxRows) -> (rows: [ListRow], folded: [ListRow]) {
+    let rows = items.map { i -> (row: ListRow, since: Double) in
+        let st = rowState(state: i.state, tool: i.tool, since: i.since, now: now)
+        let title = i.label.isEmpty ? "Claude session" : i.label
+        return (ListRow(id: i.id, state: st, title: title,
+                        subtitle: rowSubtitle(st, since: i.since, workStart: i.workStart, tool: i.tool, now: now)), i.since)
+    }.sorted { a, b in
+        if a.row.state != b.row.state { return a.row.state < b.row.state }
+        if a.since != b.since {
+            let waiting = a.row.state == .permission || a.row.state == .question
+            return waiting ? a.since < b.since : a.since > b.since
+        }
+        return a.row.id < b.row.id
+    }.map(\.row)
+    guard rows.count > maxRows else { return (rows, []) }
+    return (rows.filter { $0.state != .idle }, rows.filter { $0.state == .idle })
+}

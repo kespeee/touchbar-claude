@@ -90,6 +90,21 @@ If you use your own status line, see [Already have a status line?](#already-have
 
 Bubbles say what's going on but never take focus. Click one to jump to its session; in Terminal and iTerm2 that means the right tab. A bubble names the session: the project, plus the name you gave it with `/rename` (`stuff · afisha-proto`). No bubble appears when you're already looking at that session. In Terminal and iTerm2 that means its own tab is in front, so a session waiting in a background tab still gets a bubble. (The first time, macOS asks to let the app control Terminal; if you say no, any tab of the front terminal counts as looking.) They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
 
+### Session list
+
+*Added in this fork.* Click the mascot for every running session, most urgent first:
+
+```
+ SESSIONS
+ 🟠 cases · portfolio            Needs your OK · 2m
+ 🔵 deploy · afisha-proto        Has a question · 5m
+ 🟢 touchbar-claude              Done · 12m ago
+ ⚪️ readme · ticketon            Running a command · 3m
+ ◯  alish                        Idle · 1h
+```
+
+Requests come first, longest-waiting on top, then finished turns, then sessions at work, then idle ones. The dots match the bubbles: amber needs your OK, blue has a question, green is done. A finished session counts as idle after 30 minutes. Click a row, or press ⌘1–⌘9 while the menu is open, to jump to that session (and its tab in Terminal and iTerm2). Times tick while the menu is open, and rows keep their place until you open it again. Sessions whose Claude process has ended are left out. With more than 8 sessions, the idle ones fold into an **idle sessions** submenu at the bottom. The Touch Bar options live in the **Touch Bar** submenu.
+
 <br>
 
 ## Install („• ֊ •„)
@@ -133,7 +148,7 @@ You only need to install once. After that:
 
 - **Start it** (for example after restarting your Mac): `open "build/Touchbar Claude.app"`
 - **After changing the code:** `./build.sh`, then quit Touchbar Claude from its menu bar icon and open it again
-- **Preview an animation:** menu bar icon → Preview animation
+- **Preview an animation:** menu bar icon → Touch Bar → Preview animation
 - **Stop it:** menu bar icon → Quit Touchbar Claude
 
 <br>
@@ -179,6 +194,6 @@ If you share or build on this, please keep the copyright notice and link back he
 
 The MIT License also applies to all earlier versions of this project.
 
-This fork adds the menu bar bubbles. It's an unofficial fan project, not affiliated with or endorsed by Anthropic.
+This fork adds the menu bar bubbles and the session list. It's an unofficial fan project, not affiliated with or endorsed by Anthropic.
 
 The bubbles use [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by The Pixelify Sans Project Authors, under the [SIL Open Font License 1.1](Resources/PixelifySans-OFL.txt).

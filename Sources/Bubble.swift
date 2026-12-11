@@ -42,7 +42,7 @@ private struct Palette {
 }
 
 /// The type's colours: tag background, tag text, and the "›" before the detail.
-private func accent(_ kind: NeedKind) -> (tag: NSColor, tagInk: NSColor, mark: NSColor) {
+func accent(_ kind: NeedKind) -> (tag: NSColor, tagInk: NSColor, mark: NSColor) {
     switch kind {
     case .question: return (hex(0x5B8CFF), hex(0x0E1B3D), hex(0x3D6FE6))
     case .permission: return (hex(0xF4B43C), hex(0x3A2600), hex(0xC98A12))
