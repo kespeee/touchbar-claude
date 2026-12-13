@@ -257,4 +257,21 @@ check("warpPreviewLink", warpFocusURL("warppreview://session/abc") != nil)
 check("warpRejects", warpFocusURL("-") == nil && warpFocusURL("") == nil && warpFocusURL("https://x/session/a") == nil &&
       warpFocusURL("warp://session/a b") == nil && warpFocusURL("warp://action/new_tab") == nil && warpFocusURL("warp://session/") == nil)
 
+// Touch Bar messages
+check("tbQuestion", touchBarMessage(kind: .question, label: "deploy · afisha-proto", note: "Which auth provider?", others: 0, duration: 0)
+      == ("Question · deploy · afisha-proto", "Which auth provider?"))
+check("tbPermissionOthers", touchBarMessage(kind: .permission, label: "x", note: "Claude needs your permission to use Bash: ls", others: 2, duration: 0)
+      == ("Needs your OK · x +2", "Claude needs your permission to use Bash: ls"))
+check("tbDone", touchBarMessage(kind: .done, label: "x", note: "Added the pricing section.", others: 0, duration: 252)
+      == ("Done! · x", "Added the pricing section."))
+check("tbFallbacks",
+      touchBarMessage(kind: .permission, label: "x", note: "", others: 0, duration: 0).subtitle == "Claude is asking for permission" &&
+      touchBarMessage(kind: .question, label: "x", note: "  ", others: 0, duration: 0).subtitle == "Claude has a question" &&
+      touchBarMessage(kind: .done, label: "x", note: "", others: 0, duration: 252).subtitle == "Finished in 4m 12s")
+check("tbDoneNoDuration", touchBarMessage(kind: .done, label: "x", note: "", others: 0, duration: 0).subtitle == "All finished")
+check("tbNoLabel", touchBarMessage(kind: .question, label: "", note: "Q?", others: 1, duration: 0).title == "Question +1")
+check("tbLabelCut", shortLabel(String(repeating: "a", count: 41)) == String(repeating: "a", count: 39) + "…" &&
+      shortLabel(String(repeating: "a", count: 40)) == String(repeating: "a", count: 40))
+check("tbLabelCutEmoji", shortLabel(String(repeating: "é", count: 38) + "🎉🎉🎉") == String(repeating: "é", count: 38) + "🎉…")
+
 exit(failures == 0 ? 0 : 1)

@@ -214,6 +214,33 @@ func sessionLabel(name: String, project: String) -> String {
     return project.isEmpty ? name : "\(name) · \(project)"
 }
 
+// MARK: Touch Bar message
+
+/// A session label cut to `max` characters with "…", so the message keeps most of the Touch Bar.
+func shortLabel(_ s: String, max: Int = 40) -> String {
+    s.count <= max ? s : String(s.prefix(max - 1)) + "…"
+}
+
+/// The full Touch Bar's text while a session needs you or just finished: what it is and which
+/// session (`others` more waiting shown as " +N"), then its message, or a generic line without one.
+func touchBarMessage(kind: NeedKind, label: String, note: String, others: Int, duration: Double) -> (title: String, subtitle: String) {
+    var title: String
+    switch kind {
+    case .permission: title = "Needs your OK"
+    case .question: title = "Question"
+    case .done: title = "Done!"
+    }
+    if !label.isEmpty { title += " · " + shortLabel(label) }
+    if others > 0 { title += " +\(others)" }
+    let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty { return (title, text) }
+    switch kind {
+    case .permission: return (title, "Claude is asking for permission")
+    case .question: return (title, "Claude has a question")
+    case .done: return (title, duration > 0 ? "Finished in \(formatDuration(duration))" : "All finished")
+    }
+}
+
 /// What a working session is doing, from the tool it's running.
 func activityLabel(tool: String) -> String {
     switch tool {
