@@ -63,6 +63,7 @@ final class StatusModel {
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
         sessions = Self.readSessions()
+        refreshMessage()
         onPoll?()
         var m = computeMood()
         if let p = preview {
@@ -141,15 +142,35 @@ final class StatusModel {
     private var detailCache: (at: Double, sid: String?, details: SessionDetails?, limits: Limits?)?
 
     /// The session the bar is currently about: the one driving the mood, else the most recent.
+    /// While sessions need you it's the longest-waiting one, so the Touch Bar message, a tap and the
+    /// details all agree; for Done, the one that finished last.
     var focusSession: Session? {
-        let group: [Session]
         switch mood {
-        case .waiting: group = waiting
-        case .working: group = working
-        case .done: group = done
-        case .idle: group = sessions
+        case .waiting: if let s = Self.longestWaiting(waiting) { return s }
+        case .done: if let s = done.max(by: { $0.since < $1.since }) { return s }
+        case .working: if let s = working.max(by: { $0.updated < $1.updated }) { return s }
+        case .idle: break
         }
-        return (group.isEmpty ? sessions : group).max { $0.updated < $1.updated }
+        return sessions.max { $0.updated < $1.updated }
+    }
+
+    static func longestWaiting(_ w: [Session]) -> Session? { w.min { ($0.since, $0.id) < ($1.since, $1.id) } }
+
+    /// The Touch Bar message's session with its label and note, worked out on each poll so `scene()`
+    /// (30 fps) never reads files. The label means reading up to 1 MB of transcript, so it's only
+    /// read again when the session, its wait or its kind changes; the note can arrive late, so it's re-read.
+    private var message: (id: String, since: Double, kind: NeedKind, label: String, note: String)?
+
+    private func refreshMessage() {
+        guard let s = Self.longestWaiting(waiting) ?? done.max(by: { $0.since < $1.since }) else { message = nil; return }
+        let kind: NeedKind = s.state == "done" ? .done : NeedKind(tool: s.tool)
+        let label: String
+        if let m = message, m.id == s.id, m.since == s.since, m.kind == kind {
+            label = m.label
+        } else {
+            label = sessionLabel(name: sessionName(sessionId: s.id), project: project(sessionId: s.id))
+        }
+        message = (s.id, s.since, kind, label, note(sessionId: s.id))
     }
 
     func detailInfo() -> (SessionDetails?, Limits?) {
@@ -286,6 +307,10 @@ final class StatusModel {
         case .idle:
             return Scene(mood: .idle, t: t, title: "Ready", subtitle: "Waiting for your prompt")
         case .waiting:
+            if !isPreview, let m = message, m.kind != .done, m.id == focusSession?.id {
+                let (title, sub) = touchBarMessage(kind: m.kind, label: m.label, note: m.note, others: waiting.count - 1, duration: 0)
+                return Scene(mood: .waiting, t: t, title: title, subtitle: sub)
+            }
             let n = waiting.count
             let sub: String
             if !isPreview, waiting.allSatisfy({ $0.tool == "AskUserQuestion" }) {
@@ -309,6 +334,11 @@ final class StatusModel {
             let verb = SpinnerVerbs.all[(seed + Int(t / 3.2) * 11) % SpinnerVerbs.all.count]  // 11 is coprime with the count, so every verb comes up
             return Scene(mood: .working, t: t, title: verb + dots, subtitle: sub)
         case .done:
+            if !isPreview, let m = message, m.kind == .done, let s = focusSession, m.id == s.id {
+                let (title, sub) = touchBarMessage(kind: .done, label: m.label, note: m.note, others: 0,
+                                                   duration: s.workStart > 0 && s.since > s.workStart ? s.since - s.workStart : 0)
+                return Scene(mood: .done, t: t, title: title, subtitle: sub)
+            }
             var sub = "All finished"
             if let s = done.max(by: { $0.since < $1.since }), !isPreview, s.workStart > 0, s.since > s.workStart {
                 sub = "Finished in \(Self.duration(s.since - s.workStart))"
