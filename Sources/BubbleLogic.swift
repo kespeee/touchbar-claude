@@ -330,3 +330,11 @@ func sessionList(_ items: [ListInput], now: Double, maxRows: Int = listMaxRows) 
     guard rows.count > maxRows else { return (rows, []) }
     return (rows.filter { $0.state != .idle }, rows.filter { $0.state == .idle })
 }
+
+// MARK: Terminals
+
+/// The Warp link the hook recorded (meta line 8), if it's a plain warp://session/<id>.
+func warpFocusURL(_ s: String) -> URL? {
+    guard s.range(of: "^warp(preview)?://session/[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
+    return URL(string: s)
+}

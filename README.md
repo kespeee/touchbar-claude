@@ -88,7 +88,7 @@ If you use your own status line, see [Already have a status line?](#already-have
 - **NEEDS YOUR OK · "Hey! *project* wants to run something"**: a permission prompt is waiting.
 - **DONE · 4m 12s · "Ta-da! *project* is finished"**: a turn that took 20 seconds or more has finished, with Claude's last message.
 
-Bubbles say what's going on but never take focus. Click one to jump to its session; in Terminal and iTerm2 that means the right tab. A bubble names the session: the project, plus the name you gave it with `/rename` (`stuff · afisha-proto`). No bubble appears when you're already looking at that session. In Terminal and iTerm2 that means its own tab is in front, so a session waiting in a background tab still gets a bubble. (The first time, macOS asks to let the app control Terminal; if you say no, any tab of the front terminal counts as looking.) They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
+Bubbles say what's going on but never take focus. Click one to jump to its session; in Terminal, iTerm2, Ghostty and Warp that means the right tab. A bubble names the session: the project, plus the name you gave it with `/rename` (`stuff · afisha-proto`). No bubble appears when you're already looking at that session. In Terminal, iTerm2 and Ghostty that means its own tab is in front, so a session waiting in a background tab still gets a bubble. (The first time, macOS asks to let the app control the terminal; if you say no, any tab of the front terminal counts as looking.) Warp can't say which tab is in front, so while Warp is the front app its sessions stay quiet. They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
 
 ### Session list
 
@@ -103,7 +103,19 @@ Bubbles say what's going on but never take focus. Click one to jump to its sessi
  ◯  alish                        Idle · 1h
 ```
 
-Requests come first, longest-waiting on top, then finished turns, then sessions at work, then idle ones. The dots match the bubbles: amber needs your OK, blue has a question, green is done. A finished session counts as idle after 30 minutes, and one interrupted mid-work (Esc) after 20. Click a row, or press ⌘1–⌘9 while the menu is open, to jump to that session (and its tab in Terminal and iTerm2). Times tick while the menu is open, and rows keep their place until you open it again. Sessions whose Claude process has ended are left out. With more than 8 sessions, the idle ones fold into an **idle sessions** submenu at the bottom. The Touch Bar options live in the **Touch Bar** submenu.
+Requests come first, longest-waiting on top, then finished turns, then sessions at work, then idle ones. The dots match the bubbles: amber needs your OK, blue has a question, green is done. A finished session counts as idle after 30 minutes, and one interrupted mid-work (Esc) after 20. Click a row, or press ⌘1–⌘9 while the menu is open, to jump to that session (and its tab in Terminal, iTerm2, Ghostty and Warp). Times tick while the menu is open, and rows keep their place until you open it again. Sessions whose Claude process has ended are left out. With more than 8 sessions, the idle ones fold into an **idle sessions** submenu at the bottom. The Touch Bar options live in the **Touch Bar** submenu.
+
+### Terminals
+
+| | Jumps to the tab | Knows the tab you're looking at |
+|---|---|---|
+| Terminal | ✅ | ✅ |
+| iTerm2 | ✅ | ✅ |
+| Ghostty 1.4+ | ✅ | ✅ |
+| Warp | ✅ | — |
+| Anything else | brings the app forward | — |
+
+Terminal, iTerm2 and Ghostty find the tab by its terminal device through AppleScript, so macOS asks once per terminal to let Touchbar Claude control it. Warp has no AppleScript; instead the hook records the link Warp gives every tab (`WARP_FOCUS_URL`) and the app opens it. Older Ghostty has no tty in its AppleScript, so it just comes forward. Each terminal is one small file (`Sources/Terminal*.swift`); to add another, add a file and list it in `TerminalTabs.adapters`.
 
 <br>
 
@@ -194,6 +206,6 @@ If you share or build on this, please keep the copyright notice and link back he
 
 The MIT License also applies to all earlier versions of this project.
 
-This fork adds the menu bar bubbles and the session list. It's an unofficial fan project, not affiliated with or endorsed by Anthropic.
+This fork adds the menu bar bubbles, the session list, and Ghostty and Warp support. It's an unofficial fan project, not affiliated with or endorsed by Anthropic.
 
 The bubbles use [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by The Pixelify Sans Project Authors, under the [SIL Open Font License 1.1](Resources/PixelifySans-OFL.txt).

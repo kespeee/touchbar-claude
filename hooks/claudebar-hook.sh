@@ -71,7 +71,15 @@ GIT
       case "$t" in ""|"?"|"??") ;; *) tty="/dev/$t"; break ;; esac
     done
   fi
-  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "$tty" > "$meta/$sid"
+  # Line 8: Warp's link to this tab ("-" outside Warp). Warp has no AppleScript, but opening the link
+  # brings this exact tab forward. Only a plain warp://session/<id> is kept.
+  warp="-"
+  case "${WARP_FOCUS_URL:-}" in
+    warp://session/*|warppreview://session/*)
+      w=$(printf '%s' "$WARP_FOCUS_URL" | tr -cd 'A-Za-z0-9:/_-')
+      [ "$w" = "$WARP_FOCUS_URL" ] && warp=$w ;;
+  esac
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "$tty" "$warp" > "$meta/$sid"
 fi
 
 # What the session was doing before this event: state since workStart updated tool.

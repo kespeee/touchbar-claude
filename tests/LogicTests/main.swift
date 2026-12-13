@@ -251,4 +251,10 @@ do {
     check("listEmpty", sessionList([], now: now).rows.isEmpty)
 }
 
+// Terminals
+check("warpLink", warpFocusURL("warp://session/3f2c1a9e-7b4d-4e0a")?.absoluteString == "warp://session/3f2c1a9e-7b4d-4e0a")
+check("warpPreviewLink", warpFocusURL("warppreview://session/abc") != nil)
+check("warpRejects", warpFocusURL("-") == nil && warpFocusURL("") == nil && warpFocusURL("https://x/session/a") == nil &&
+      warpFocusURL("warp://session/a b") == nil && warpFocusURL("warp://action/new_tab") == nil && warpFocusURL("warp://session/") == nil)
+
 exit(failures == 0 ? 0 : 1)

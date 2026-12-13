@@ -186,10 +186,11 @@ final class StatusModel {
         }
         target?.activate(options: [.activateAllWindows])
         debugLog("activate session=\(sessionId?.prefix(8) ?? "nil") target=\(target?.bundleIdentifier ?? "nil") tty=\(sessionId.flatMap { tty(sessionId: $0) } ?? "nil")")
-        // Terminal / iTerm: also pick the right tab.
-        if let sid = sessionId, let id = target?.bundleIdentifier, let tty = tty(sessionId: sid) {
-            let ok = TerminalTabs.select(tty: tty, bundleId: id)
-            debugLog("select tab \(tty) -> \(ok)")
+        // Terminal, iTerm2, Ghostty, Warp: also pick the right tab.
+        if let sid = sessionId, let id = target?.bundleIdentifier {
+            let tab = TabRef(tty: tty(sessionId: sid), warpURL: warpURL(sessionId: sid))
+            let ok = TerminalTabs.select(tab, bundleId: id)
+            debugLog("select tab \(tab.tty ?? "-") warp=\(tab.warpURL != nil) in \(id) -> \(ok)")
         }
     }
 
@@ -197,6 +198,12 @@ final class StatusModel {
     func tty(sessionId sid: String) -> String? {
         let lines = metaLines(sid)
         return lines.count > 6 && lines[6].hasPrefix("/dev/") ? lines[6] : nil
+    }
+
+    /// Warp's link to this session's tab, if it runs in Warp.
+    func warpURL(sessionId sid: String) -> URL? {
+        let lines = metaLines(sid)
+        return lines.count > 7 ? warpFocusURL(lines[7]) : nil
     }
 
     private var names: [String: String] = [:]   // last /rename name seen, by session id

@@ -79,6 +79,22 @@ check tty_cached_between_events "$(sed -n 7p "$m")" "/dev/ttysSTALE"
 run idle '{"session_id":"s1","hook_event_name":"SessionStart","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}'
 check session_start_refreshes_tty "$([ "$(sed -n 7p "$m")" != /dev/ttysSTALE ] && echo ok)" "ok"
 
+# Warp link line: "-" outside Warp, the link inside, and nothing that isn't a plain session link.
+b='{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}'
+unset WARP_FOCUS_URL
+run working "$b"
+check warp_none "$(sed -n 8p "$m")" "-"
+export WARP_FOCUS_URL='warp://session/3f2c1a9e-7b4d-4e0a-9c1f-2a6b8d0e5f71'
+run working "$b"
+check warp_link "$(sed -n 8p "$m")" "warp://session/3f2c1a9e-7b4d-4e0a-9c1f-2a6b8d0e5f71"
+export WARP_FOCUS_URL='warp://session/abc";do shell script "x'
+run working "$b"
+check warp_junk_dropped "$(sed -n 8p "$m")" "-"
+export WARP_FOCUS_URL='https://example.com/session/abc'
+run working "$b"
+check warp_other_scheme_dropped "$(sed -n 8p "$m")" "-"
+unset WARP_FOCUS_URL
+
 run end '{"session_id":"s1","hook_event_name":"SessionEnd"}'
 check end_cleans "$(ls "$T/.claude/claudebar/notes/s1" "$T/.claude/claudebar/sessions/s1" 2>/dev/null)" ""
 check silent "$out_all" ""
