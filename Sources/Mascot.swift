@@ -760,11 +760,23 @@ enum Renderer {
         ])
         let th = title.size().height
         let y = bounds.midY - th / 2
-        title.draw(at: NSPoint(x: x, y: y))
         // While working, the subtitle sits after a fixed column (wide enough for the longest
-        // spinner verb plus "..."), so it doesn't jump as the words and dots change.
-        let titleCol = sc.mood == .working ? workingTitleWidth : title.size().width
-        let subX = x + titleCol + 10
+        // spinner verb plus "..."), so it doesn't jump as the words and dots change. Otherwise the
+        // title gets at most 40% of the line, shortened in the middle so its start ("Needs your OK")
+        // and its "+2" stay readable and the message keeps the rest.
+        let working = sc.mood == .working
+        let cols = textColumns(titleWidth: title.size().width, available: max(0, maxX - x),
+                               fixedTitle: working ? workingTitleWidth : nil)
+        if working || title.size().width <= cols.title {
+            title.draw(at: NSPoint(x: x, y: y))
+        } else {
+            let mid = NSMutableAttributedString(attributedString: title)
+            let p = NSMutableParagraphStyle()
+            p.lineBreakMode = .byTruncatingMiddle
+            mid.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: mid.length))
+            mid.draw(with: NSRect(x: x, y: y, width: cols.title, height: th), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+        let subX = x + cols.title + 10
         sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: max(0, maxX - subX), height: sub.size().height),
                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }

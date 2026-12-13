@@ -274,4 +274,25 @@ check("tbLabelCut", shortLabel(String(repeating: "a", count: 41)) == String(repe
       shortLabel(String(repeating: "a", count: 40)) == String(repeating: "a", count: 40))
 check("tbLabelCutEmoji", shortLabel(String(repeating: "é", count: 38) + "🎉🎉🎉") == String(repeating: "é", count: 38) + "🎉…")
 
+// Final review fixes
+do {
+    let c = textColumns(titleWidth: 422, available: 574)
+    check("tbTitleCappedForMessage", c.title <= 574 * 0.4 + 0.01 && c.subtitle >= 574 * 0.6 - 10 - 0.01, "\(c)")
+    let short = textColumns(titleWidth: 120, available: 574)
+    check("tbShortTitleKeepsWidth", short.title == 120 && short.subtitle == 574 - 120 - 10, "\(short)")
+    check("tbWorkingFixedColumn", textColumns(titleWidth: 60, available: 574, fixedTitle: 82) == (82, 482))
+    check("tbWideTitleNeverPushesSubtitleNegative", textColumns(titleWidth: 925, available: 574).subtitle > 0)
+}
+do {
+    func w(_ id: String, _ since: Double) -> SessionSnapshot { SessionSnapshot(id: id, state: "waiting", since: since, workStart: 0, tool: "Bash") }
+    func d(_ id: String, _ since: Double) -> SessionSnapshot { SessionSnapshot(id: id, state: "done", since: since, workStart: 0, tool: "") }
+    let alive: (String) -> Bool = { $0 != "dead" }
+    check("tbFocusSkipsDeadSession", touchBarFocus(waiting: [w("dead", 10), w("live", 50)], done: [], alive: alive)?.id == "live")
+    check("tbFocusLongestWaiting", touchBarFocus(waiting: [w("b", 30), w("a", 20), w("c", 40)], done: [], alive: alive)?.id == "a")
+    check("tbFocusDoneLatest", touchBarFocus(waiting: [], done: [d("x", 5), d("y", 9)], alive: alive)?.id == "y")
+    check("tbFocusWaitingBeatsDone", touchBarFocus(waiting: [w("a", 1)], done: [d("y", 9)], alive: alive)?.id == "a")
+    check("tbFocusOnlyDead", touchBarFocus(waiting: [w("dead", 1)], done: [], alive: alive) == nil)
+    check("tbLiveWaitingCount", liveCount(waiting: [w("dead", 1), w("a", 2), w("b", 3)], alive: alive) == 2)
+}
+
 exit(failures == 0 ? 0 : 1)

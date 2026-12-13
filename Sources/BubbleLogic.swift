@@ -365,3 +365,24 @@ func warpFocusURL(_ s: String) -> URL? {
     guard s.range(of: "^warp(preview)?://session/[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
     return URL(string: s)
 }
+
+/// How the Touch Bar line splits its width: the title gets at most `titleShare` of it, so the message
+/// (the point) keeps the rest after a 10 pt gap. While working the title column is fixed instead.
+func textColumns(titleWidth: CGFloat, available: CGFloat, fixedTitle: CGFloat? = nil,
+                 titleShare: CGFloat = 0.4) -> (title: CGFloat, subtitle: CGFloat) {
+    let t = fixedTitle ?? min(titleWidth, available * titleShare)
+    return (t, max(0, available - t - 10))
+}
+
+/// The session the Touch Bar message is about: the longest-waiting live session, else the live one
+/// that finished last. Sessions whose Claude has gone (`alive` false) never take the message: their
+/// files can linger for hours.
+func touchBarFocus(waiting: [SessionSnapshot], done: [SessionSnapshot], alive: (String) -> Bool) -> SessionSnapshot? {
+    if let w = waiting.filter({ alive($0.id) }).min(by: { ($0.since, $0.id) < ($1.since, $1.id) }) { return w }
+    return done.filter { alive($0.id) }.max { $0.since < $1.since }
+}
+
+/// How many waiting sessions are still running (the message's own plus the "+N").
+func liveCount(waiting: [SessionSnapshot], alive: (String) -> Bool) -> Int {
+    waiting.filter { alive($0.id) }.count
+}

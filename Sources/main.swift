@@ -146,8 +146,12 @@ final class StatusModel {
     /// details all agree; for Done, the one that finished last.
     var focusSession: Session? {
         switch mood {
-        case .waiting: if let s = Self.longestWaiting(waiting) { return s }
-        case .done: if let s = done.max(by: { $0.since < $1.since }) { return s }
+        case .waiting:
+            if let m = message, m.kind != .done, let s = waiting.first(where: { $0.id == m.id }) { return s }
+            if let s = Self.longestWaiting(waiting) { return s }
+        case .done:
+            if let m = message, m.kind == .done, let s = done.first(where: { $0.id == m.id }) { return s }
+            if let s = done.max(by: { $0.since < $1.since }) { return s }
         case .working: if let s = working.max(by: { $0.updated < $1.updated }) { return s }
         case .idle: break
         }
@@ -159,10 +163,16 @@ final class StatusModel {
     /// The Touch Bar message's session with its label and note, worked out on each poll so `scene()`
     /// (30 fps) never reads files. The label means reading up to 1 MB of transcript, so it's only
     /// read again when the session, its wait or its kind changes; the note can arrive late, so it's re-read.
-    private var message: (id: String, since: Double, kind: NeedKind, label: String, note: String)?
+    /// `others`: other live sessions waiting too. Picked here, on the poll, because checking that a
+    /// session's Claude still runs reads files; `focusSession` then follows the cached id.
+    private var message: (id: String, since: Double, kind: NeedKind, label: String, note: String, others: Int)?
 
     private func refreshMessage() {
-        guard let s = Self.longestWaiting(waiting) ?? done.max(by: { $0.since < $1.since }) else { message = nil; return }
+        let snap = { (s: Session) in SessionSnapshot(id: s.id, state: s.state, since: s.since, workStart: s.workStart, tool: s.tool) }
+        let w = waiting.map(snap)
+        let alive = { [unowned self] (id: String) in self.isAlive(sessionId: id) }
+        guard let f = touchBarFocus(waiting: w, done: done.map(snap), alive: alive),
+              let s = sessions.first(where: { $0.id == f.id }) else { message = nil; return }
         let kind: NeedKind = s.state == "done" ? .done : NeedKind(tool: s.tool)
         let label: String
         if let m = message, m.id == s.id, m.since == s.since, m.kind == kind {
@@ -170,7 +180,8 @@ final class StatusModel {
         } else {
             label = sessionLabel(name: sessionName(sessionId: s.id), project: project(sessionId: s.id))
         }
-        message = (s.id, s.since, kind, label, note(sessionId: s.id))
+        let others = kind == .done ? 0 : max(0, liveCount(waiting: w, alive: alive) - 1)
+        message = (s.id, s.since, kind, label, note(sessionId: s.id), others)
     }
 
     func detailInfo() -> (SessionDetails?, Limits?) {
@@ -308,7 +319,7 @@ final class StatusModel {
             return Scene(mood: .idle, t: t, title: "Ready", subtitle: "Waiting for your prompt")
         case .waiting:
             if !isPreview, let m = message, m.kind != .done, m.id == focusSession?.id {
-                let (title, sub) = touchBarMessage(kind: m.kind, label: m.label, note: m.note, others: waiting.count - 1, duration: 0)
+                let (title, sub) = touchBarMessage(kind: m.kind, label: m.label, note: m.note, others: m.others, duration: 0)
                 return Scene(mood: .waiting, t: t, title: title, subtitle: sub)
             }
             let n = waiting.count
