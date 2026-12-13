@@ -47,6 +47,10 @@ So it's useful on any Mac, Touch Bar or not. [Install it](#install) in a minute.
 <br>
 <br>
 
+*Added in this fork:* while a session needs you, the bar names it and shows what it wants: `Question · deploy · afisha-proto  Which auth provider: Clerk or Supabase?`, or `Needs your OK · …` with the permission message. It stays until you answer or approve. When a turn finishes, `Done! · …` shows Claude's last reply while the flag waves. With several sessions waiting, it shows the longest-waiting one, with `+2` for the others, and a tap goes to that session.
+
+<br>
+
 ## Tap and hold (｡- .•)
 
 - **Tap** the mascot to jump back to your Claude session.
