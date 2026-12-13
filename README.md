@@ -1,12 +1,24 @@
 # Touchbar Claude
 
-A little Claude guy on your MacBook Touch Bar that shows what Claude Code is doing!
+A little pixel Claude in your menu bar that shows what Claude Code is doing, and speaks up when a session needs you. Got a MacBook with a Touch Bar? It lives there too.
 
-<img width="900" alt="image" src="https://github.com/user-attachments/assets/f6561446-86c8-4908-834e-499452944474" />
+<img width="900" alt="Menu bar bubbles: a question, a permission prompt and a finished turn pop out of the mascot, stack, and fan out on hover" src="docs/bubbles.webp" />
+
+This is a fork of [nokzon/touchbar-claude](https://github.com/nokzon/touchbar-claude), the Touch Bar original. It adds:
+
+- **[Menu bar bubbles](#bubbles):** a speech bubble when a session asks a question, needs your OK, or finishes a long turn. Click it to jump to that session's tab.
+- **[A session list](#session-list):** click the mascot to see every session, most urgent first, and jump to any of them.
+- **[Ghostty and Warp](#terminals)**, next to Terminal and iTerm2.
+
+So it's useful on any Mac, Touch Bar or not. [Install it](#install) in a minute.
 
 <br>
 
-## What it shows (╭ರ_•́)
+## On the Touch Bar (╭ರ_•́)
+
+<img width="900" alt="The mascot on the Touch Bar" src="https://github.com/user-attachments/assets/f6561446-86c8-4908-834e-499452944474" />
+
+<br>
 
 #### Ready
 
@@ -78,11 +90,11 @@ If you use your own status line, see [Already have a status line?](#already-have
 
 <br>
 
+<a name="bubbles"></a>
+
 ## Menu bar bubbles (˶ᵔ ᵕ ᵔ˶)
 
-*Added in this fork.* The mascot also lives in the macOS menu bar, and pops a pixel speech bubble out of it when a session needs you:
-
-<img width="900" alt="Menu bar bubbles: a question, a permission prompt and a finished turn pop out of the mascot, stack, and fan out on hover" src="docs/bubbles.webp" />
+*Added in this fork.* The mascot also lives in the macOS menu bar, and pops a pixel speech bubble out of it when a session needs you (the animation at the top of this page):
 
 - **QUESTION · "Psst! *project* has a question for you"**: Claude asked you something (AskUserQuestion).
 - **NEEDS YOUR OK · "Hey! *project* wants to run something"**: a permission prompt is waiting.
@@ -119,25 +131,23 @@ Terminal, iTerm2 and Ghostty find the tab by its terminal device through AppleSc
 
 <br>
 
+<a name="install"></a>
+
 ## Install („• ֊ •„)
 
-Open Terminal and go to the project folder:
+You need [Claude Code](https://claude.com/claude-code) and Apple's Command Line Tools. If `git` works in Terminal, you have them; if not, run `xcode-select --install` first.
+
+Paste this into Terminal:
 
 ```bash
-cd path/to/touchbar-claude
-```
-
-Run the installer. It builds the app, sets up the Claude Code hooks and starts it:
-
-```bash
-./install.sh
-```
-
-To have it start on its own every time you log in, run this once instead:
-
-```bash
+git clone https://github.com/kespeee/touchbar-claude.git
+cd touchbar-claude
 ./install.sh --login
 ```
+
+The installer builds the app on your Mac, sets up the Claude Code hooks, starts it, and has it start again every time you log in (leave out `--login` if you'd rather start it yourself). There's nothing to download and no "unidentified developer" warning: macOS only asks about apps that come from the internet, and this one is built right there on your Mac.
+
+The first time you click a bubble or a session, macOS asks to let Touchbar Claude control your terminal. Say OK so it can pick the right tab.
 
 ### Already have a status line?
 
@@ -171,20 +181,15 @@ You only need to install once. After that:
 
 ## Updating 〜⁠(⁠꒪⁠꒳⁠꒪⁠)⁠〜
 
-Touchbar Claude doesn't update itself. To get the latest version, go to the project folder and pull the changes:
+Touchbar Claude doesn't update itself. To get the latest version, go to the folder you cloned it into, pull the changes and run the installer again. It rebuilds the app, refreshes the Claude Code hooks and restarts Touchbar Claude:
 
 ```bash
-cd path/to/touchbar-claude
+cd touchbar-claude
 git pull
+./install.sh --login
 ```
 
-Then run the installer again. It rebuilds the app, refreshes the Claude Code hooks and restarts Touchbar Claude:
-
-```bash
-./install.sh
-```
-
-If you set it up to start at login, use `./install.sh --login` instead.
+(Use plain `./install.sh` if you didn't set it to start at login.)
 
 To hear about new versions, click **Watch → Custom → Releases** at the top of the GitHub page.
 

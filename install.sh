@@ -5,6 +5,13 @@
 #   ./install.sh --uninstall
 set -e
 cd "$(dirname "$0")"
+# The app is compiled on this Mac, and this script uses python3: both come with Apple's Command Line Tools.
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "Touchbar Claude needs Apple's Command Line Tools (they include the Swift compiler)."
+  echo "Run:  xcode-select --install"
+  echo "then run ./install.sh again."
+  exit 1
+fi
 HOOK_DIR="$HOME/.claude/claudebar"
 SETTINGS="$HOME/.claude/settings.json"
 AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
