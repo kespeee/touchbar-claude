@@ -180,4 +180,4 @@ fi
 pkill -x TouchbarClaude 2>/dev/null || true
 sleep 0.5
 open "build/Touchbar Claude.app"
-echo "Touchbar Claude is running. Look at your Touch Bar."
+echo "Touchbar Claude is running: look for the little Claude in your menu bar (and on your Touch Bar, if you have one)."
