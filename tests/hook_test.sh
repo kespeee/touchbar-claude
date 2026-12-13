@@ -93,7 +93,14 @@ check warp_junk_dropped "$(sed -n 8p "$m")" "-"
 export WARP_FOCUS_URL='https://example.com/session/abc'
 run working "$b"
 check warp_other_scheme_dropped "$(sed -n 8p "$m")" "-"
-unset WARP_FOCUS_URL
+export WARP_FOCUS_URL='warp://session/3f2c1a9e7b4d'
+TMUX=/tmp/tmux-501/default,1,0; export TMUX
+run working "$b"
+check warp_skipped_under_tmux "$(sed -n 8p "$m")" "-"
+unset TMUX; STY=123.pts; export STY
+run working "$b"
+check warp_skipped_under_screen "$(sed -n 8p "$m")" "-"
+unset STY WARP_FOCUS_URL
 
 run end '{"session_id":"s1","hook_event_name":"SessionEnd"}'
 check end_cleans "$(ls "$T/.claude/claudebar/notes/s1" "$T/.claude/claudebar/sessions/s1" 2>/dev/null)" ""

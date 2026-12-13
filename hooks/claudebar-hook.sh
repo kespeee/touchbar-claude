@@ -72,9 +72,10 @@ GIT
     done
   fi
   # Line 8: Warp's link to this tab ("-" outside Warp). Warp has no AppleScript, but opening the link
-  # brings this exact tab forward. Only a plain warp://session/<id> is kept.
+  # brings this exact tab forward. Only a plain warp://session/<id> is kept. Not under tmux or screen:
+  # their server keeps the link of the tab it was started in, which may not be this one.
   warp="-"
-  case "${WARP_FOCUS_URL:-}" in
+  [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && case "${WARP_FOCUS_URL:-}" in
     warp://session/*|warppreview://session/*)
       w=$(printf '%s' "$WARP_FOCUS_URL" | tr -cd 'A-Za-z0-9:/_-')
       [ "$w" = "$WARP_FOCUS_URL" ] && warp=$w ;;
