@@ -352,8 +352,9 @@ func sessionAlive(chain: [Int32], process: (Int32) -> String?) -> Bool {
 /// The Claude Code CLI: ~/.local/share/claude/versions/2.1.345 (the native install), a `claude`
 /// binary, or node running the npm package. Not an app such as the Claude desktop app.
 func isClaudeCLI(path: String) -> Bool {
-    guard !path.contains(".app/") else { return false }
     let name = (path as NSString).lastPathComponent
+    // The desktop app runs its own copy of the CLI, packed as claude.app.
+    if path.contains(".app/") { return name == "claude" && path.contains("/claude.app/Contents/MacOS/") }
     return name == "claude" || name == "node" || path.contains("/claude/versions/")
 }
 

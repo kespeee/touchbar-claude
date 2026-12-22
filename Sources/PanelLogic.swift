@@ -73,6 +73,17 @@ func panelModel(_ items: [PanelInput], now: Double, cleared: [String: Double], l
     return m
 }
 
+/// Whether a session needs the user now: it waits on a request, stopped on an error or limit, or ended with
+/// a question. The last two until they're marked "Got it" (`cleared`: the `since` that was). The panel's
+/// first group, the count and the mascot all follow this.
+func needsUser(state: String, tool: String, since: Double, cleared: Double?) -> Bool {
+    switch state {
+    case "waiting": return true
+    case "done", "failed": return cleared != since && NeedKind(state: state, tool: tool) != .done
+    default: return false
+    }
+}
+
 private func panelDetail(_ tag: PanelTag, _ i: PanelInput, _ limits: PlanLimits?, _ now: Double) -> String {
     let note = i.note.trimmingCharacters(in: .whitespacesAndNewlines)
     switch tag {
@@ -170,14 +181,15 @@ struct PlanLimits: Equatable {
 }
 
 /// Limits count for the whole account, but every session saves the numbers it last saw, and a quiet one can
-/// save old numbers again. So: the newest window, and the highest use seen in it (use only goes up).
+/// save old numbers again. So: the window of the latest reply (the account in use now, if you switched),
+/// and the highest use seen in it (use only goes up).
 func mergeLimits(_ files: [LimitFile], now: Double) -> PlanLimits? {
     var at = 0.0
     func pick(_ key: KeyPath<LimitFile, PlanWindow?>) -> PlanWindow? {
         let seen = files.compactMap { f in f[keyPath: key].map { (window: $0, at: f.at) } }
-        guard let newest = seen.map(\.window.resets).max() else { return nil }
+        guard let latest = seen.max(by: { ($0.at, $0.window.resets) < ($1.at, $1.window.resets) })?.window.resets else { return nil }
         // Reset times can differ by moments between replies; windows are hours apart.
-        let same = seen.filter { newest - $0.window.resets < 600 }
+        let same = seen.filter { abs(latest - $0.window.resets) < 600 }
         guard let best = same.max(by: { ($0.window.used, $0.at) < ($1.window.used, $1.at) }) else { return nil }
         at = max(at, best.at)
         return best.window

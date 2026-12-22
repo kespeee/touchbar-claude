@@ -6,7 +6,8 @@ private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-/// Opens and closes the panel under the mascot. It closes on a click anywhere else, Esc, or the mascot again.
+/// Opens and closes the panel under the mascot. It closes on a click anywhere else, Esc, the mascot again,
+/// or when another window takes the keyboard (Cmd-Tab).
 @available(macOS 14.0, *)
 final class PanelController {
     let store: PanelStore
@@ -15,9 +16,13 @@ final class PanelController {
     private let anchor: () -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat, bottom: CGFloat)
     private var monitors: [Any] = []
     private var refresh: Timer?
+    private var held = false   // the Settings menu is open
+    private var closedAt = -1.0
     var onRefresh: () -> Void = {}
 
     var isOpen: Bool { panel.isVisible }
+    /// Closed a moment ago, by the same click that now reaches the mascot.
+    var justClosed: Bool { CACurrentMediaTime() - closedAt < 0.25 }
 
     init(store: PanelStore, anchor: @escaping () -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat, bottom: CGFloat)) {
         self.store = store
@@ -33,6 +38,17 @@ final class PanelController {
         let host = NSHostingView(rootView: PanelView(store: store))
         host.sizingOptions = []   // the window is as tall as the screen allows; the box hangs from its top
         panel.contentView = host
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            if self?.held == false { self?.close() }
+        }
+    }
+
+    /// Runs `menu` (until its menu closes) without the panel closing under it.
+    func keepOpen(_ menu: () -> Void) {
+        held = true
+        menu()
+        held = false
+        if isOpen && !panel.isKeyWindow { panel.makeKey() }
     }
 
     func open() {
@@ -55,10 +71,12 @@ final class PanelController {
     }
 
     func close() {
+        guard isOpen else { return }
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         refresh?.invalidate()
         refresh = nil
+        closedAt = CACurrentMediaTime()
         panel.orderOut(nil)
     }
 

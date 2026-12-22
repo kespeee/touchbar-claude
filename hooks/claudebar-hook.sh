@@ -22,9 +22,18 @@ case "$event" in *"Could not extract"*) event="" ;; esac
 if [ "$state" = "working" ] && [ "$event" = "PreToolUse" ] && [ "$tool" = "AskUserQuestion" ]; then
   state=waiting
 fi
-# Claude finished replying, but background agents or workflows are still going: they wake it up again, so the
-# turn isn't over. Background commands don't count, since a dev server never ends.
+# Claude's last message without its markdown markers; and whether it ends with a question.
+clean() { tr -d '*`' | sed -E 's/^[[:space:]]*[#>-]+[[:space:]]*//' | tr -s '\n\r\t ' '    ' | sed -E 's/^ +//; s/ +$//'; }
+message=""; asks=""
+if [ "$state" = "done" ] || [ "$state" = "failed" ]; then
+  message=$(field last_assistant_message); case "$message" in *"Could not extract"*) message="" ;; esac
+fi
 if [ "$state" = "done" ]; then
+  case "$(printf '%s\n' "$message" | clean | sed -E "s/[])\"'_ ]+\$//")" in *"?"|*"？") asks=1 ;; esac
+fi
+# Claude finished replying, but background agents or workflows are still going: they wake it up again, so the
+# turn isn't over. Background commands don't count, since a dev server never ends. A question for you comes first.
+if [ "$state" = "done" ] && [ -z "$asks" ]; then
   i=0
   while [ $i -lt 30 ]; do
     kind=$(field "background_tasks.$i.type")
@@ -113,6 +122,12 @@ if [ -f "$f" ]; then
   read -r pstate psince pwork _pupdated ptool < "$f"
 fi
 
+# Claude ended its turn with a question while background agents work: their tools don't take it back.
+if [ "$state" = "working" ] && [ "$pstate" = "done" ] && [ "$ptool" = "asks" ]; then
+  agent=$(field agent_id); case "$agent" in *"Could not extract"*) agent="" ;; esac
+  [ -n "$agent" ] && exit 0
+fi
+
 # While a session waits on a tool (a question or a permission prompt), another tool finishing
 # doesn't end the wait: only that tool finishing (or failing), a new prompt, or the turn ending does.
 # Esc and denied prompts send no event; the app spots those in the transcript.
@@ -136,7 +151,7 @@ fi
 oldnote=""; note=""
 if [ "$state" = "waiting" ] || [ "$state" = "done" ] || [ "$state" = "failed" ]; then
   [ -f "$notes/$sid" ] && read -r oldnote < "$notes/$sid"
-  if [ "$state" = "done" ] || [ "$state" = "failed" ]; then note=$(field last_assistant_message)
+  if [ "$state" = "done" ] || [ "$state" = "failed" ]; then note=$message
   elif [ "$event" = "Notification" ]; then note=$(field message)
   elif [ "$event" = "PermissionRequest" ] && [ "$tool" != "AskUserQuestion" ]; then
     what=$(field tool_input.description); case "$what" in *"Could not extract"*) what="" ;; esac
@@ -145,14 +160,18 @@ if [ "$state" = "waiting" ] || [ "$state" = "done" ] || [ "$state" = "failed" ];
   else note=$(field tool_input.questions.0.question); fi
   case "$note" in *"Could not extract"*) note="" ;; esac
   if [ "$state" = "done" ] || [ "$state" = "failed" ]; then
-    note=$(printf '%s\n' "$note" | tr -d '*`' | sed -E 's/^[[:space:]]*[#>-]+[[:space:]]*//' | tr -s '\n\r\t ' '    ' | sed -E 's/^ +//; s/ +$//')
+    note=$(printf '%s\n' "$note" | clean)
   fi
-  if [ "$state" = "done" ]; then
-    # Ends with a question: Claude waits for an answer. Keep just the question, the rest may be cut off below.
-    asked=$(printf '%s' "$note" | sed -E "s/[])\"'_ ]+\$//")
-    case "$asked" in
-      *"?"|*"？") tool=asks; note=$(printf '%s' "$asked" | sed -E 's/^.*[.!?] +(.+)$/\1/') ;;
-    esac
+  if [ -n "$asks" ]; then
+    # Keep just the question, since the start of a long message says little about it: the last line's last
+    # sentence. A sentence ends after a word of 3+ letters, so "e.g. React" and "2. Supabase" stay whole.
+    tool=asks
+    all=$note
+    note=$(printf '%s\n' "$message" | awk 'NF { l = $0 } END { print l }' | clean |
+      LC_ALL=en_US.UTF-8 sed -E 's/^.*[[:alpha:]]{3}[.!?] +([^[:lower:][:digit:]].*)$/\1/')
+    # Too short to mean much on its own ("Ship it?"): show the end of the message instead.
+    [ "$(printf '%s' "$note" | LC_ALL=en_US.UTF-8 wc -m)" -lt 12 ] &&
+      note=$(printf '%s' "$all" | LC_ALL=en_US.UTF-8 sed -E 's/^.+ (.{70,90})$/…\1/')
   elif [ "$state" = "failed" ]; then
     # A plan limit says so in plain words; a passing one starts with "API Error:", like every other error.
     case "$note" in

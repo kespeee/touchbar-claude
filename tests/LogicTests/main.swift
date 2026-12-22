@@ -390,4 +390,16 @@ do {
 }
 check("listStopped", rowState(state: "failed", tool: "limit", since: 0, updated: 0, now: 10) == .stopped)
 
+// From the review before merging
+check("needsUser", needsUser(state: "waiting", tool: "", since: 1, cleared: 1) && needsUser(state: "failed", tool: "x", since: 1, cleared: nil)
+      && !needsUser(state: "failed", tool: "x", since: 1, cleared: 1) && needsUser(state: "done", tool: "asks", since: 2, cleared: 1)
+      && !needsUser(state: "done", tool: "", since: 1, cleared: nil) && !needsUser(state: "working", tool: "", since: 1, cleared: nil))
+check("claudeInDesktopApp", isClaudeCLI(path: "/Users/u/Library/Application Support/Claude/claude-code/2.1.355/ab12/claude.app/Contents/MacOS/claude")
+      && !isClaudeCLI(path: "/Applications/Claude.app/Contents/MacOS/Claude"))
+do {
+    // Another account's window may reset later: the latest reply says which account is in use.
+    func w(_ used: Double, _ resets: Double, at: Double) -> LimitFile { LimitFile(five: nil, week: PlanWindow(used: used, resets: resets), at: at) }
+    check("limitsAfterAccountSwitch", mergeLimits([w(95, 90_000, at: 9_000), w(5, 70_000, at: 9_900)], now: 10_000)?.week?.used == 5)
+}
+
 exit(failures == 0 ? 0 : 1)

@@ -52,6 +52,9 @@ final class StatusModel {
     private(set) var mood: Mood = .idle
     private(set) var animStart = CACurrentMediaTime()
     private(set) var sessions: [Session] = []
+    /// Sessions that need you (needsUser) and whose Claude still runs. Worked out once per poll: it reads files.
+    private(set) var waiting: [Session] = []
+    let cleared = ClearedMarks(file: dir.deletingLastPathComponent().appendingPathComponent("cleared.json"))
     private var lastPoll = 0.0
     private var preview: (mood: Mood, until: Double)?
     var onMoodChange: ((Mood) -> Void)?
@@ -63,6 +66,9 @@ final class StatusModel {
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
         sessions = Self.readSessions()
+        waiting = sessions.filter {
+            needsUser(state: $0.state, tool: $0.tool, since: $0.since, cleared: cleared.marks[$0.id]) && isAlive(sessionId: $0.id)
+        }
         refreshMessage()
         onPoll?()
         var m = computeMood()
@@ -127,10 +133,9 @@ final class StatusModel {
         let now = Date().timeIntervalSince1970
         return sessions.filter { $0.state == "working" && now - $0.updated < Self.staleWorking }
     }
-    var waiting: [Session] { sessions.filter { $0.state == "waiting" } }
     var done: [Session] {
         let now = Date().timeIntervalSince1970
-        return sessions.filter { $0.state == "done" && now - $0.since < Self.doneHold }
+        return sessions.filter { $0.state == "done" && $0.tool != "asks" && now - $0.since < Self.doneHold }
     }
 
     private func computeMood() -> Mood {
@@ -177,7 +182,7 @@ final class StatusModel {
         let alive = { [unowned self] (id: String) in self.isAlive(sessionId: id) }
         guard let f = touchBarFocus(waiting: w, done: done.map(snap), alive: alive),
               let s = sessions.first(where: { $0.id == f.id }) else { message = nil; return }
-        let kind: NeedKind = s.state == "done" ? .done : NeedKind(tool: s.tool)
+        let kind = NeedKind(state: s.state, tool: s.tool)
         let label: String
         if let m = message, m.id == s.id, m.since == s.since, m.kind == kind {
             label = m.label
@@ -464,7 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// The panel under the mascot (PanelController); nil before macOS 14, where a plain menu lists the sessions.
     private var panel: AnyObject?
     private let store = PanelStore()
-    private let cleared = ClearedMarks(file: StatusModel.dir.deletingLastPathComponent().appendingPathComponent("cleared.json"))
+    private var cleared: ClearedMarks { model.cleared }
     private let settings = NSMenu()
     private let limits = LimitsReader(dir: StatusModel.dir.deletingLastPathComponent().appendingPathComponent("status"))
 
@@ -674,8 +679,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self.refreshPanel()
         }
         store.onDismiss = { [weak p] in p?.close() }
-        store.onSettings = { [weak self] in
-            self?.settings.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        store.onSettings = { [weak self, weak p] in
+            p?.keepOpen { self?.settings.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
         }
         panel = p
         statusItem.button?.target = self
@@ -685,7 +690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     @objc private func togglePanel() {
         guard #available(macOS 14.0, *), let p = panel as? PanelController else { return }
-        if p.isOpen { p.close(); return }
+        if p.isOpen || p.justClosed { p.close(); return }   // the click itself may have closed it already
         model.tick()
         cleared.keepOnly(Set(model.sessions.map(\.id)))
         limits.cleanUp()
@@ -712,7 +717,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func refreshPanel() {
         let inputs = model.sessions.filter { model.isAlive(sessionId: $0.id) }.map { s -> PanelInput in
             if panelNames[s.id] == nil { panelNames[s.id] = model.sessionName(sessionId: s.id) }
-            return Self.input(s, name: panelNames[s.id] ?? "", project: model.project(sessionId: s.id), note: model.note(sessionId: s.id))
+            return PanelInput(id: s.id, name: panelNames[s.id] ?? "", project: model.project(sessionId: s.id), state: s.state, tool: s.tool,
+                              since: s.since, workStart: s.workStart, updated: s.updated, note: model.note(sessionId: s.id))
         }
         let now = Date().timeIntervalSince1970
         let plan = limits.read(now: now)
@@ -720,20 +726,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if new != store.model { store.model = new }
         store.now = now
         if plan != store.limits { store.limits = plan }
-        updateCount()
-    }
-
-    private static func input(_ s: StatusModel.Session, name: String = "", project: String = "", note: String = "") -> PanelInput {
-        PanelInput(id: s.id, name: name, project: project, state: s.state, tool: s.tool,
-                   since: s.since, workStart: s.workStart, updated: s.updated, note: note)
     }
 
     /// How many sessions need you, beside the mascot; nothing when none do.
     private func updateCount() {
         guard panel != nil, let button = statusItem.button else { return }
-        // The same rules as the panel. This runs on every poll, so names and notes aren't read.
-        let n = panelModel(model.sessions.map { Self.input($0) }, now: Date().timeIntervalSince1970, cleared: cleared.marks)
-            .needs.filter { model.isAlive(sessionId: $0.id) }.count
+        let n = model.waiting.count
         let title = n > 0 ? "\(n)" : ""
         guard button.title != title else { return }
         button.imagePosition = n > 0 ? .imageLeft : .imageOnly

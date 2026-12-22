@@ -109,7 +109,25 @@ check stop_question "$(field1) $(field5) | $(note)" "done asks | Want me to depl
 run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Why did it fail? A typo. Fixed."}'
 check stop_question_midway_is_done "$(field1) [$(field5)] | $(note)" "done [] | Why did it fail? A typo. Fixed."
 
+# The question is kept whole: abbreviations and list numbers don't end a sentence.
+q() { run working '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}'; run done "{\"session_id\":\"s1\",\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$1\"}"; }
+q 'Should I use a framework, e.g. React?'; check question_abbreviation "$(note)" "Should I use a framework, e.g. React?"
+q 'Which one: 1. Clerk or 2. Supabase?'; check question_list_numbers "$(note)" "Which one: 1. Clerk or 2. Supabase?"
+q 'All tests pass. The page is live. Want me to clean up?'; check question_last_sentence "$(note)" "Want me to clean up?"
+q '## Result\nEverything works\n\nВсё готово. Выкатить на прод?'; check question_cyrillic "$(field5) $(note)" "asks Выкатить на прод?"
+q 'I changed the colours and the spacing of the whole settings page to match the draft that you picked yesterday. Then the header. Ship it?'
+check question_short_keeps_context "$(note)" "…to match the draft that you picked yesterday. Then the header. Ship it?"
+
+# A question beats background agents: it shows, and the agents' own tools don't hide it. Claude going on does.
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Agents run. Should I update the API meanwhile?","background_tasks":[{"id":"2","type":"subagent","status":"running"}]}'
+check question_beats_agents "$(field1) $(field5) | $(note)" "done asks | Should I update the API meanwhile?"
+run working '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Read","agent_id":"a1"}'
+check question_survives_agent_tools "$(field1) $(field5)" "done asks"
+run working '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}'
+check question_ends_when_claude_goes_on "$(field1)" "working"
+
 # A second Stop with a new message is a new finish (it may have been marked Got it); the same one isn't.
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Why did it fail? A typo. Fixed."}'
 d1=$(since0); sleep 1
 run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Why did it fail? A typo. Fixed."}'
 check stop_repeat_keeps_since "$(since0)" "$d1"
