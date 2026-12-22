@@ -2,7 +2,7 @@
 
 A little pixel Claude in your menu bar that shows what Claude Code is doing, and speaks up when a session needs you. Got a MacBook with a Touch Bar? It lives there too.
 
-<img width="900" alt="Menu bar bubbles: a question, a permission prompt and a finished turn pop out of the mascot, stack, and fan out on hover" src="docs/bubbles.webp" />
+<img width="900" alt="A question, a permission prompt and a finished turn pop out of the menu bar mascot as speech bubbles. A click on the mascot opens the session panel with the plan's limits; Got it puts the finished session away, and a click on the permission row opens its Terminal tab" src="docs/bubbles.webp" />
 
 This is a fork of [nokzon/touchbar-claude](https://github.com/nokzon/touchbar-claude), the Touch Bar original. It adds:
 
