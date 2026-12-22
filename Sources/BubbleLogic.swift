@@ -6,9 +6,18 @@ import CoreGraphics
 
 /// Why a session wants the user's attention.
 enum NeedKind: Equatable {
-    case permission, question, done
+    case permission, question, done, limit, stopped
     /// For a `waiting` session: what it's waiting on.
     init(tool: String) { self = tool == "AskUserQuestion" ? .question : .permission }
+    /// For any session that wants attention. The hook marks a turn that ended with a question "asks",
+    /// and one that ran into the plan's limit "limit".
+    init(state: String, tool: String) {
+        switch state {
+        case "done": self = tool == "asks" ? .question : .done
+        case "failed": self = tool == "limit" ? .limit : .stopped
+        default: self.init(tool: tool)
+        }
+    }
 }
 
 /// Finished turns shorter than this don't get a bubble (you were most likely watching).
@@ -31,7 +40,7 @@ struct NeedEvent: Equatable {
     var duration: Double = 0   // how long the turn took, for `.done`
 }
 
-/// Edge-triggers on sessions entering `waiting` or `done`: each produces exactly one event. A switch
+/// Edge-triggers on sessions entering `waiting`, `done` or `failed`: each produces exactly one event. A switch
 /// between a question and a permission prompt counts as a new wait (the hook keeps `since` then).
 /// A finished turn only produces an event if it took `doneBubbleMinDuration` or more.
 /// The first update only records what's already waiting, so launching the app doesn't
@@ -43,12 +52,12 @@ final class NeedTracker {
     func update(_ sessions: [SessionSnapshot]) -> (new: [NeedEvent], cleared: [String]) {
         var now: [String: (since: Double, kind: NeedKind)] = [:]
         var new: [NeedEvent] = []
-        for s in sessions where s.state == "waiting" || s.state == "done" {
-            let kind = s.state == "done" ? .done : NeedKind(tool: s.tool)
+        for s in sessions where ["waiting", "done", "failed"].contains(s.state) {
+            let kind = NeedKind(state: s.state, tool: s.tool)
             now[s.id] = (s.since, kind)
             guard seeded, waiting[s.id]?.since != s.since || waiting[s.id]?.kind != kind else { continue }
             let duration = s.since - s.workStart
-            if kind == .done, s.workStart <= 0 || duration < doneBubbleMinDuration { continue }
+            if s.state == "done", s.workStart <= 0 || duration < doneBubbleMinDuration { continue }
             new.append(NeedEvent(sessionId: s.id, since: s.since, kind: kind, duration: kind == .done ? duration : 0))
         }
         let cleared = seeded ? waiting.keys.filter { now[$0] == nil }.sorted() : []
@@ -64,6 +73,8 @@ func bubbleHeadline(kind: NeedKind, project: String, duration: Double = 0) -> St
     case .permission: return "\(who) needs permission"
     case .question: return "\(who) has a question"
     case .done: return "\(who) done · \(formatDuration(duration))"
+    case .limit: return "\(who) hit the limit"
+    case .stopped: return "\(who) stopped on an error"
     }
 }
 
@@ -111,6 +122,8 @@ func bubbleCopy(kind: NeedKind, project: String, duration: Double = 0) -> Bubble
     case .question: return BubbleCopy(tag: "QUESTION", opener: "Psst!", project: who, rest: "has a question for you")
     case .permission: return BubbleCopy(tag: "NEEDS YOUR OK", opener: "Hey!", project: who, rest: "wants to run something")
     case .done: return BubbleCopy(tag: "DONE · \(formatDuration(duration))", opener: "Ta-da!", project: who, rest: "is finished")
+    case .limit: return BubbleCopy(tag: "LIMIT HIT", opener: "Oof!", project: who, rest: "hit the limit")
+    case .stopped: return BubbleCopy(tag: "STOPPED", opener: "Uh-oh!", project: who, rest: "stopped on an error")
     }
 }
 
@@ -229,6 +242,8 @@ func touchBarMessage(kind: NeedKind, label: String, note: String, others: Int, d
     case .permission: title = "Needs your OK"
     case .question: title = "Question"
     case .done: title = "Done!"
+    case .limit: title = "Limit hit"
+    case .stopped: title = "Stopped"
     }
     if !label.isEmpty { title += " · " + shortLabel(label) }
     if others > 0 { title += " +\(others)" }
@@ -238,6 +253,8 @@ func touchBarMessage(kind: NeedKind, label: String, note: String, others: Int, d
     case .permission: return (title, "Claude is asking for permission")
     case .question: return (title, "Claude has a question")
     case .done: return (title, duration > 0 ? "Finished in \(formatDuration(duration))" : "All finished")
+    case .limit: return (title, "Claude hit the plan's limit")
+    case .stopped: return (title, "Claude stopped on an error")
     }
 }
 
@@ -260,7 +277,7 @@ func activityLabel(tool: String) -> String {
 
 /// A row's state, most urgent first: the list is sorted in this order.
 enum RowState: Int, Comparable {
-    case permission, question, done, working, idle
+    case permission, question, stopped, done, working, idle
     static func < (a: RowState, b: RowState) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -295,6 +312,7 @@ func rowState(state: String, tool: String, since: Double, updated: Double, now: 
     case "waiting": return NeedKind(tool: tool) == .question ? .question : .permission
     case "working": return now - updated < staleWorkingAfter ? .working : .idle
     case "done": return now - since < listDoneFor ? .done : .idle
+    case "failed": return .stopped
     default: return .idle
     }
 }
@@ -312,6 +330,7 @@ func rowSubtitle(_ state: RowState, since: Double, workStart: Double, tool: Stri
     switch state {
     case .permission: return "Needs your OK · \(shortDuration(now - since))"
     case .question: return "Has a question · \(shortDuration(now - since))"
+    case .stopped: return "Stopped · \(shortDuration(now - since))"
     case .done: return "Done · \(shortDuration(now - since)) ago"
     case .working: return "\(activityLabel(tool: tool)) · \(shortDuration(now - (workStart > 0 ? workStart : since)))"
     case .idle: return since > 0 ? "Idle · \(shortDuration(now - since))" : "Idle"

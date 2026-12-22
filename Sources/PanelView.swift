@@ -134,17 +134,10 @@ struct PanelView: View {
                     Rectangle().fill(i < on ? (left < 15 ? low : Color(nsColor: hex(0xD97757))) : ink.opacity(0.14))
                 }
             }.frame(height: 9)
-            Text(w.resets <= store.now ? "left, has reset" : "left, resets \(Self.resetTime(w.resets, now: store.now))")
+            Text(w.resets <= store.now ? "left, has reset" : "left, resets \(resetTime(w.resets, now: store.now))")
                 .font(.system(size: 11)).foregroundStyle(detail)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    /// "17:00" within a day, otherwise the weekday: "Sun".
-    static func resetTime(_ at: Double, now: Double) -> String {
-        let f = DateFormatter()
-        if at - now < 86400 { f.setLocalizedDateFormatFromTemplate("jmm") } else { f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE" }
-        return f.string(from: Date(timeIntervalSince1970: at))
     }
 
     // MARK: Sessions
@@ -238,8 +231,13 @@ struct PanelView: View {
     }
 
     private func tag(_ t: PanelTag) -> some View {
-        let kind: NeedKind = t == .question ? .question : t == .permission ? .permission : .done
-        let words = t == .question ? "QUESTION" : t == .permission ? "NEEDS YOUR OK" : "DONE"
+        let (kind, words): (NeedKind, String) = switch t {
+        case .permission: (.permission, "NEEDS YOUR OK")
+        case .question: (.question, "QUESTION")
+        case .limit: (.limit, "LIMIT HIT")
+        case .stopped: (.stopped, "STOPPED")
+        case .done, .running, .idle: (.done, "DONE")
+        }
         let a = accent(kind)
         return Text(pixel(words, 12, a.tagInk)).kerning(0.7)
             .padding(.horizontal, 8).padding(.vertical, 2.5)

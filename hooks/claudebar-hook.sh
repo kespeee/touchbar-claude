@@ -1,6 +1,6 @@
 #!/bin/sh
 # Touchbar Claude hook: records what each Claude Code session is doing.
-# Usage (from Claude Code hooks): claudebar-hook.sh idle|working|waiting|done|end
+# Usage (from Claude Code hooks): claudebar-hook.sh idle|working|waiting|done|failed|end
 # Writes ~/.claude/claudebar/sessions/<session_id> as: state since workStart updated tool
 # Must stay silent on stdout (UserPromptSubmit output would be added to the prompt).
 
@@ -21,6 +21,30 @@ case "$event" in *"Could not extract"*) event="" ;; esac
 # PostToolUse for the same tool flips it back to working once it's answered.
 if [ "$state" = "working" ] && [ "$event" = "PreToolUse" ] && [ "$tool" = "AskUserQuestion" ]; then
   state=waiting
+fi
+# Claude finished replying, but background agents or workflows are still going: they wake it up again, so the
+# turn isn't over. Background commands don't count, since a dev server never ends.
+if [ "$state" = "done" ]; then
+  i=0
+  while [ $i -lt 30 ]; do
+    kind=$(field "background_tasks.$i.type")
+    case "$kind" in
+      ""|*"Could not extract"*) break ;;
+      subagent|workflow)
+        case "$(field "background_tasks.$i.status")" in
+          completed|failed|killed|stopped|cancelled|done) ;;
+          *) state=working; tool=Agent; break ;;
+        esac ;;
+    esac
+    i=$((i + 1))
+  done
+fi
+# The turn died on an API error (Stop doesn't run then). A subagent's error doesn't end the turn.
+if [ "$state" = "failed" ]; then
+  agent=$(field agent_id); case "$agent" in *"Could not extract"*) agent="" ;; esac
+  [ -n "$agent" ] && exit 0
+  tool=$(field error); case "$tool" in *"Could not extract"*) tool="" ;; esac
+  tool=$(printf '%s' "$tool" | tr -cd 'A-Za-z0-9_.-')
 fi
 [ -z "$sid" ] && sid=default
 sid=$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')
@@ -108,9 +132,11 @@ if [ "$state" = "end" ]; then
 fi
 
 # What the menu bar bubble says under its headline: the permission message, the question, or
-# (turn finished) Claude's last message with its markdown markers taken out.
-if [ "$state" = "waiting" ] || [ "$state" = "done" ]; then
-  if [ "$state" = "done" ]; then note=$(field last_assistant_message)
+# (turn finished or failed) Claude's last message with its markdown markers taken out.
+oldnote=""; note=""
+if [ "$state" = "waiting" ] || [ "$state" = "done" ] || [ "$state" = "failed" ]; then
+  [ -f "$notes/$sid" ] && read -r oldnote < "$notes/$sid"
+  if [ "$state" = "done" ] || [ "$state" = "failed" ]; then note=$(field last_assistant_message)
   elif [ "$event" = "Notification" ]; then note=$(field message)
   elif [ "$event" = "PermissionRequest" ] && [ "$tool" != "AskUserQuestion" ]; then
     what=$(field tool_input.description); case "$what" in *"Could not extract"*) what="" ;; esac
@@ -118,8 +144,21 @@ if [ "$state" = "waiting" ] || [ "$state" = "done" ]; then
     note="Claude needs your permission to use $tool${what:+: $what}"
   else note=$(field tool_input.questions.0.question); fi
   case "$note" in *"Could not extract"*) note="" ;; esac
-  if [ "$state" = "done" ]; then
+  if [ "$state" = "done" ] || [ "$state" = "failed" ]; then
     note=$(printf '%s\n' "$note" | tr -d '*`' | sed -E 's/^[[:space:]]*[#>-]+[[:space:]]*//' | tr -s '\n\r\t ' '    ' | sed -E 's/^ +//; s/ +$//')
+  fi
+  if [ "$state" = "done" ]; then
+    # Ends with a question: Claude waits for an answer. Keep just the question, the rest may be cut off below.
+    asked=$(printf '%s' "$note" | sed -E "s/[])\"'_ ]+\$//")
+    case "$asked" in
+      *"?"|*"？") tool=asks; note=$(printf '%s' "$asked" | sed -E 's/^.*[.!?] +(.+)$/\1/') ;;
+    esac
+  elif [ "$state" = "failed" ]; then
+    # A plan limit says so in plain words; a passing one starts with "API Error:", like every other error.
+    case "$note" in
+      "API Error: "*) note=${note#API Error: } ;;
+      *) [ "$tool" = "rate_limit" ] && tool=limit ;;
+    esac
   fi
   # Size cap only (the app cuts it to 140 visible characters, keeping emoji whole).
   note=$(printf '%s' "$note" | tr '\n\r\t' '   ' | LC_ALL=en_US.UTF-8 cut -c1-400)
@@ -137,9 +176,11 @@ case "$state" in
     if [ "$pstate" = "working" ] || [ "$pstate" = "waiting" ]; then work=$pwork; fi
     [ "$pstate" = "working" ] && since=$psince
     ;;
-  waiting|done)
+  waiting|done|failed)
     if [ "$pstate" = "working" ] || [ "$pstate" = "waiting" ]; then work=$pwork; fi
     [ "$pstate" = "$state" ] && since=$psince
+    # Finished again with something new to say: a new finish, even if the last one was marked "Got it".
+    [ "$state" != "waiting" ] && [ "$note" != "$oldnote" ] && since=$now
     ;;
 esac
 

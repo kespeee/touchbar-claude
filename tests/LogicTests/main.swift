@@ -364,4 +364,30 @@ do {
     check("limitsReplyTime", lastReplyTime(in: tail) == 1_797_937_200.5 && lastReplyTime(in: "x") == nil, "\(String(describing: lastReplyTime(in: tail)))")
 }
 
+// Stops and end-of-turn questions
+check("needKinds", NeedKind(state: "done", tool: "asks") == .question && NeedKind(state: "done", tool: "") == .done
+      && NeedKind(state: "failed", tool: "limit") == .limit && NeedKind(state: "failed", tool: "server_error") == .stopped
+      && NeedKind(state: "waiting", tool: "Bash") == .permission && NeedKind(state: "waiting", tool: "AskUserQuestion") == .question)
+do {
+    let t = NeedTracker(); _ = t.update([snap("a", "working", 1), snap("b", "working", 1), snap("c", "working", 1)])
+    let r = t.update([snap("a", "failed", 100, "server_error", work: 95), snap("b", "done", 100, "asks", work: 95), snap("c", "done", 100, "asks", work: 50)])
+    check("trackerStopsAlwaysShortQuestionsQuiet", r.new.map(\.sessionId) == ["a", "c"] && r.new.map(\.kind) == [.stopped, .question], "\(r.new)")
+}
+do {
+    let now = 100_000.0
+    func p(_ id: String, _ state: String, _ since: Double, _ tool: String, _ note: String = "") -> PanelInput {
+        PanelInput(id: id, name: id, project: "p", state: state, tool: tool, since: since, workStart: 0, updated: since, note: note)
+    }
+    let items = [p("lim", "failed", now - 60, "limit", "You hit your limit"), p("err", "failed", now - 90, "server_error", ""), p("ask", "done", now - 30, "asks", "Deploy?"),
+                 p("wait", "waiting", now - 10, "AskUserQuestion", "Which?")]
+    let used = PlanLimits(five: PlanWindow(used: 100, resets: now + 3600), week: PlanWindow(used: 10, resets: now + 400_000), at: now)
+    let m = panelModel(items, now: now, cleared: [:], limits: used)
+    check("panelStops", m.needs.map(\.tag) == [.stopped, .limit, .question, .question] && m.needs.map(\.canClear) == [true, true, true, false], "\(m.needs)")
+    check("panelLimitDetail", m.needs[1].detail == "You hit your limit · resets \(resetTime(now + 3600, now: now))" && m.needs[0].detail == "Claude stopped on an error", "\(m.needs)")
+    check("panelLimitDetailKeepsOwnReset", panelModel([p("l", "failed", 1, "limit", "Limit reached · resets 5pm")], now: now, cleared: [:], limits: used).needs[0].detail == "Limit reached · resets 5pm")
+    let c = panelModel(items, now: now, cleared: ["lim": now - 60, "ask": now - 30, "err": now - 90, "wait": now - 10])
+    check("panelStopsClear", c.needs.map(\.id) == ["wait"] && c.idle.count == 3, "\(c)")
+}
+check("listStopped", rowState(state: "failed", tool: "limit", since: 0, updated: 0, now: 10) == .stopped)
+
 exit(failures == 0 ? 0 : 1)

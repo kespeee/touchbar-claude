@@ -106,6 +106,7 @@ wanted = [
     ("PermissionRequest", "*", "waiting"),
     ("Notification", "permission_prompt", "waiting"),
     ("Stop", None, "done"),
+    ("StopFailure", None, "failed"),
     ("SessionEnd", None, "end"),
 ]
 hooks = s.setdefault("hooks", {})

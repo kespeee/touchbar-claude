@@ -712,21 +712,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func refreshPanel() {
         let inputs = model.sessions.filter { model.isAlive(sessionId: $0.id) }.map { s -> PanelInput in
             if panelNames[s.id] == nil { panelNames[s.id] = model.sessionName(sessionId: s.id) }
-            return PanelInput(id: s.id, name: panelNames[s.id] ?? "", project: model.project(sessionId: s.id), state: s.state, tool: s.tool,
-                              since: s.since, workStart: s.workStart, updated: s.updated, note: model.note(sessionId: s.id))
+            return Self.input(s, name: panelNames[s.id] ?? "", project: model.project(sessionId: s.id), note: model.note(sessionId: s.id))
         }
         let now = Date().timeIntervalSince1970
-        let new = panelModel(inputs, now: now, cleared: cleared.marks)
+        let plan = limits.read(now: now)
+        let new = panelModel(inputs, now: now, cleared: cleared.marks, limits: plan)
         if new != store.model { store.model = new }
         store.now = now
-        let plan = limits.read(now: now)
         if plan != store.limits { store.limits = plan }
+        updateCount()
+    }
+
+    private static func input(_ s: StatusModel.Session, name: String = "", project: String = "", note: String = "") -> PanelInput {
+        PanelInput(id: s.id, name: name, project: project, state: s.state, tool: s.tool,
+                   since: s.since, workStart: s.workStart, updated: s.updated, note: note)
     }
 
     /// How many sessions need you, beside the mascot; nothing when none do.
     private func updateCount() {
         guard panel != nil, let button = statusItem.button else { return }
-        let n = model.waiting.filter { model.isAlive(sessionId: $0.id) }.count
+        // The same rules as the panel. This runs on every poll, so names and notes aren't read.
+        let n = panelModel(model.sessions.map { Self.input($0) }, now: Date().timeIntervalSince1970, cleared: cleared.marks)
+            .needs.filter { model.isAlive(sessionId: $0.id) }.count
         let title = n > 0 ? "\(n)" : ""
         guard button.title != title else { return }
         button.imagePosition = n > 0 ? .imageLeft : .imageOnly
@@ -834,6 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             switch s {
             case .permission: accent(.permission).tag.setFill(); p.fill()
             case .question: accent(.question).tag.setFill(); p.fill()
+            case .stopped: accent(.stopped).tag.setFill(); p.fill()
             case .done: accent(.done).tag.setFill(); p.fill()
             case .working: NSColor.secondaryLabelColor.setFill(); p.fill()
             case .idle: NSColor.tertiaryLabelColor.setStroke(); p.lineWidth = 1.2; p.stroke()

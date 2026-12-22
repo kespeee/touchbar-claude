@@ -102,6 +102,39 @@ run working "$b"
 check warp_skipped_under_screen "$(sed -n 8p "$m")" "-"
 unset STY WARP_FOCUS_URL
 
+# A turn that ends with a question waits for an answer: marked "asks", and the note is the question itself.
+run working '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}'
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Done with v1.2. All tests pass.\n\n**Want me to deploy v1.3 now?**","background_tasks":[]}'
+check stop_question "$(field1) $(field5) | $(note)" "done asks | Want me to deploy v1.3 now?"
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Why did it fail? A typo. Fixed."}'
+check stop_question_midway_is_done "$(field1) [$(field5)] | $(note)" "done [] | Why did it fail? A typo. Fixed."
+
+# A second Stop with a new message is a new finish (it may have been marked Got it); the same one isn't.
+d1=$(since0); sleep 1
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Why did it fail? A typo. Fixed."}'
+check stop_repeat_keeps_since "$(since0)" "$d1"
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"The build finished too."}'
+check stop_new_message_new_since "$([ "$(since0)" -gt "$d1" ] && echo ok)" "ok"
+
+# Background agents and workflows wake Claude again, so the turn isn't over. A dev server never ends: it is.
+run working '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}'
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"Agents are on it.","background_tasks":[{"id":"1","type":"shell","status":"running","command":"npm run dev"},{"id":"2","type":"subagent","status":"running"}]}'
+check stop_waits_for_agents "$(field1) $(field5)" "working Agent"
+run done '{"session_id":"s1","hook_event_name":"Stop","last_assistant_message":"All in.","background_tasks":[{"id":"1","type":"shell","status":"running","command":"npm run dev"},{"id":"2","type":"subagent","status":"completed"}]}'
+check stop_ignores_dev_server "$(field1) | $(note)" "done | All in."
+
+# API errors end a turn with StopFailure instead of Stop.
+run working '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}'
+run failed '{"session_id":"s1","hook_event_name":"StopFailure","error":"server_error","last_assistant_message":"API Error: Your computer went to sleep mid-response."}'
+check failure_stops "$(field1) $(field5) | $(note)" "failed server_error | Your computer went to sleep mid-response."
+run failed '{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You have hit your limit · resets 5pm"}'
+check failure_plan_limit "$(field1) $(field5) | $(note)" "failed limit | You have hit your limit · resets 5pm"
+run failed '{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"API Error: Rate limit reached"}'
+check failure_passing_rate_limit "$(field1) $(field5) | $(note)" "failed rate_limit | Rate limit reached"
+run working '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}'
+run failed '{"session_id":"s1","hook_event_name":"StopFailure","agent_id":"a1","error":"server_error","last_assistant_message":"API Error: x"}'
+check failure_of_subagent_ignored "$(field1)" "working"
+
 run end '{"session_id":"s1","hook_event_name":"SessionEnd"}'
 check end_cleans "$(ls "$T/.claude/claudebar/notes/s1" "$T/.claude/claudebar/sessions/s1" 2>/dev/null)" ""
 check silent "$out_all" ""

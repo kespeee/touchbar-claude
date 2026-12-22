@@ -3,9 +3,9 @@ import Foundation
 // What the menu bar panel shows, and in which order. Foundation only, so it's testable without Cocoa
 // (tests/run_logic_tests.sh).
 
-/// What a row is about; the first two and `done` share the bubbles' tags and colours.
+/// What a row is about; all but the last two share the bubbles' tags and colours (NeedKind).
 enum PanelTag: Equatable {
-    case permission, question, done, running, idle
+    case permission, question, limit, stopped, done, running, idle
 }
 
 /// One session as the panel needs it.
@@ -13,7 +13,7 @@ struct PanelInput {
     let id: String
     let name: String      // from /rename, or ""
     let project: String
-    let state: String     // as in the session file: working, waiting, done, idle
+    let state: String     // as in the session file: working, waiting, done, failed, idle
     let tool: String
     let since: Double
     let workStart: Double
@@ -29,8 +29,8 @@ struct PanelRow: Equatable, Identifiable {
     let detail: String
     let time: String
     let since: Double
-    /// "Got it" can put it away: a finished turn, which nothing else would clear.
-    var canClear: Bool { tag == .done }
+    /// "Got it" can put it away: the turn is over, so nothing else would clear it.
+    let canClear: Bool
 }
 
 struct PanelModel: Equatable {
@@ -41,22 +41,30 @@ struct PanelModel: Equatable {
 
 /// Groups the sessions: requests longest-waiting first, everything else newest first.
 /// `cleared`: sessions marked "Got it", with the `since` of the turn that was cleared. A newer turn shows again.
-func panelModel(_ items: [PanelInput], now: Double, cleared: [String: Double]) -> PanelModel {
+func panelModel(_ items: [PanelInput], now: Double, cleared: [String: Double], limits: PlanLimits? = nil) -> PanelModel {
     var m = PanelModel()
     for i in items.sorted(by: { ($0.since, $0.id) < ($1.since, $1.id) }) {
         let tag: PanelTag
         switch i.state {
-        case "waiting": tag = NeedKind(tool: i.tool) == .question ? .question : .permission
+        case "waiting", "done", "failed":
+            switch NeedKind(state: i.state, tool: i.tool) {
+            case _ where i.state != "waiting" && cleared[i.id] == i.since: tag = .idle
+            case .permission: tag = .permission
+            case .question: tag = .question
+            case .limit: tag = .limit
+            case .stopped: tag = .stopped
+            case .done: tag = .done
+            }
         case "working": tag = now - i.updated < staleWorkingAfter ? .running : .idle
-        case "done": tag = cleared[i.id] == i.since ? .idle : .done
         default: tag = .idle
         }
         let started = tag == .running && i.workStart > 0 ? i.workStart : i.since
         let row = PanelRow(id: i.id, tag: tag, name: i.name == i.project ? "" : i.name,
                            project: i.project.isEmpty && i.name.isEmpty ? "Claude session" : i.project,
-                           detail: panelDetail(tag, i), time: started > 0 ? shortDuration(now - started) : "", since: i.since)
+                           detail: panelDetail(tag, i, limits, now), time: started > 0 ? shortDuration(now - started) : "", since: i.since,
+                           canClear: tag != .idle && (i.state == "done" || i.state == "failed"))
         switch tag {
-        case .permission, .question: m.needs.append(row)
+        case .permission, .question, .limit, .stopped: m.needs.append(row)
         case .done: m.done.insert(row, at: 0)
         case .running: m.running.insert(row, at: 0)
         case .idle: m.idle.insert(row, at: 0)
@@ -65,7 +73,7 @@ func panelModel(_ items: [PanelInput], now: Double, cleared: [String: Double]) -
     return m
 }
 
-private func panelDetail(_ tag: PanelTag, _ i: PanelInput) -> String {
+private func panelDetail(_ tag: PanelTag, _ i: PanelInput, _ limits: PlanLimits?, _ now: Double) -> String {
     let note = i.note.trimmingCharacters(in: .whitespacesAndNewlines)
     switch tag {
     case .permission:
@@ -74,6 +82,13 @@ private func panelDetail(_ tag: PanelTag, _ i: PanelInput) -> String {
         if note.isEmpty { return "Claude is asking for permission" }
         return note.hasPrefix(prefix) ? String(note.dropFirst(prefix.count)) : note
     case .question: return note.isEmpty ? "Claude has a question" : note
+    case .stopped: return note.isEmpty ? "Claude stopped on an error" : note
+    case .limit:
+        let text = note.isEmpty ? "Claude hit the plan's limit" : note
+        // Claude's message usually says when it resets; if not, the used-up window does.
+        let full = [limits?.week, limits?.five].compactMap { $0 }.first { $0.left(now: now) == 0 }
+        guard let full, !text.localizedCaseInsensitiveContains("reset") else { return text }
+        return "\(text) · resets \(resetTime(full.resets, now: now))"
     case .done:
         if !note.isEmpty { return note }
         return i.workStart > 0 && i.since > i.workStart ? "Finished in \(formatDuration(i.since - i.workStart))" : "All finished"
@@ -193,6 +208,13 @@ func lastReplyTime(in tail: String) -> Double? {
         return at.timeIntervalSince1970
     }
     return nil
+}
+
+/// "17:00" within a day, otherwise the weekday: "Sun".
+func resetTime(_ at: Double, now: Double) -> String {
+    let f = DateFormatter()
+    if at - now < 86400 { f.setLocalizedDateFormatFromTemplate("jmm") } else { f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE" }
+    return f.string(from: Date(timeIntervalSince1970: at))
 }
 
 func limitsAge(at: Double, now: Double) -> String {

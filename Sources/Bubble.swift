@@ -61,6 +61,7 @@ func accent(_ kind: NeedKind) -> (tag: NSColor, tagInk: NSColor, mark: NSColor) 
     case .question: return (hex(0x5B8CFF), hex(0x0E1B3D), hex(0x3D6FE6))
     case .permission: return (hex(0xF4B43C), hex(0x3A2600), hex(0xC98A12))
     case .done: return (hex(0x5CC27A), hex(0x0F3018), hex(0x2F9A52))
+    case .limit, .stopped: return (hex(0xF0806F), hex(0x3D0F08), hex(0xD2553F))
     }
 }
 
