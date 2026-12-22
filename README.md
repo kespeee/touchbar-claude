@@ -111,12 +111,17 @@ Bubbles say what's going on but never take focus. Click one to jump to its sessi
 *Added in this fork.* Click the mascot for every running session, most urgent first:
 
 ```
- SESSIONS
- 🟠 cases · portfolio            Needs your OK · 2m
- 🔵 deploy · afisha-proto        Has a question · 5m
- 🟢 touchbar-claude              Done · 12m ago
- ⚪️ readme · ticketon            Running a command · 3m
- ◯  alish                        Idle · 1h
+ 🟠 NEEDS YOUR OK                              2m
+    cases · portfolio
+    Bash: Deploy the site to production
+ ──────────────────────────────────────────────
+ 🟢 DONE                           [Got it]   12m
+    touchbar-claude
+    Added a section to the README.
+ ──────────────────────────────────────────────
+    readme · ticketon     Running a command · 3m
+ ──────────────────────────────────────────────
+    2 idle sessions                          Show
 ```
 
 Click the mascot to open the panel; click anywhere else, press Esc or click the mascot again to close it. Requests come first, longest-waiting on top, with what Claude is asking. Then finished turns with Claude's last message: they stay until you press **Got it** (you can undo that for 5 seconds), send a new prompt or close the session. Then sessions at work, and a line that unfolds the idle ones. Click a row, or press 1–9, to jump to that session (and its tab in Terminal, iTerm2, Ghostty and Warp). The number beside the mascot is how many sessions need you. Bubbles hold back while the panel is open. A session interrupted mid-work (Esc) counts as idle after 20 minutes, and sessions whose Claude process has ended are left out. **Settings** has the bubbles switch, the Touch Bar options and **Show done sessions again**.
