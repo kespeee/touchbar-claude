@@ -16,7 +16,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.touchbarclaude.app</string>
   <key>CFBundleExecutable</key><string>TouchbarClaude</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
   <key>LSUIElement</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Touchbar Claude checks which Terminal tab is in front, and brings the right tab forward when you click a bubble.</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>
