@@ -295,4 +295,44 @@ do {
     check("tbLiveWaitingCount", liveCount(waiting: [w("dead", 1), w("a", 2), w("b", 3)], alive: alive) == 2)
 }
 
+// Panel
+do {
+    func p(_ id: String, _ state: String, _ since: Double, tool: String = "", updated: Double? = nil, work: Double = 0, note: String = "", name: String = "n", project: String = "p") -> PanelInput {
+        PanelInput(id: id, name: name, project: project, state: state, tool: tool, since: since, workStart: work, updated: updated ?? since, note: note)
+    }
+    let now = 100_000.0
+    let m = panelModel([
+        p("ask", "waiting", now - 60, tool: "AskUserQuestion", note: "Which one?"), p("ok", "waiting", now - 300, tool: "Bash", note: "Claude needs your permission to use Bash: Deploy"),
+        p("old", "done", now - 9 * 3600, note: "Shipped"), p("new", "done", now - 60, work: now - 312), p("run", "working", now - 5, tool: "Edit", work: now - 480),
+        p("stale", "working", now - 9000), p("idle", "idle", now - 50),
+    ], now: now, cleared: [:])
+    check("panelNeedsLongestFirst", m.needs.map(\.id) == ["ok", "ask"] && m.needs.map(\.tag) == [.permission, .question], "\(m.needs)")
+    check("panelDoneStaysNewestFirst", m.done.map(\.id) == ["new", "old"], "\(m.done.map(\.id))")
+    check("panelRunningAndIdle", m.running.map(\.id) == ["run"] && m.idle.map(\.id) == ["idle", "stale"], "\(m)")
+    check("panelDetail", m.needs[0].detail == "Bash: Deploy" && m.needs[1].detail == "Which one?" && m.done[0].detail == "Finished in 4m 12s" && m.running[0].detail == "Editing files")
+    check("panelTimes", m.needs[0].time == "5m" && m.running[0].time == "8m" && m.done[1].time == "9h")
+    check("panelOnlyDoneClears", m.done.allSatisfy(\.canClear) && !m.needs.contains(where: \.canClear) && !m.running.contains(where: \.canClear))
+    check("panelJumpOrder", m.jumpOrder == ["ok", "ask", "new", "old", "run"])
+    let c = panelModel([p("a", "done", 50), p("b", "done", 60)], now: now, cleared: ["a": 50, "b": 40])
+    check("panelClearedGoesIdleNewTurnReturns", c.done.map(\.id) == ["b"] && c.idle.map(\.id) == ["a"], "\(c)")
+    check("panelUnnamed", panelModel([p("a", "idle", 1, name: "", project: "")], now: now, cleared: [:]).idle[0].project == "Claude session")
+    check("panelNameSameAsProject", panelModel([p("a", "idle", 1, name: "x", project: "x")], now: now, cleared: [:]).idle[0].name == "")
+}
+do {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("cleared-\(ProcessInfo.processInfo.processIdentifier).json")
+    let a = ClearedMarks(file: url)
+    a.clear("x", since: 10); a.clear("y", since: 20)
+    check("clearedPersists", ClearedMarks(file: url).marks == ["x": 10, "y": 20])
+    a.unclear("x"); check("clearedUndo", ClearedMarks(file: url).marks == ["y": 20])
+    a.clear("z", since: 5); a.keepOnly(["z"]); check("clearedPrunes", ClearedMarks(file: url).marks == ["z": 5])
+    a.reset(); check("clearedReset", ClearedMarks(file: url).marks.isEmpty)
+    try? "junk".write(to: url, atomically: true, encoding: .utf8)
+    check("clearedSurvivesJunk", ClearedMarks(file: url).marks.isEmpty)
+    try? FileManager.default.removeItem(at: url)
+}
+check("keepOvernightDone", keepSession(age: 16 * 3600, claudeRunning: true) && !keepSession(age: 16 * 3600, claudeRunning: false)
+      && keepSession(age: 11 * 3600, claudeRunning: false) && !keepSession(age: 8 * 86400, claudeRunning: true))
+check("textRuns", textRuns("DONE · 4m 12s").map(\.text) == ["DONE · ", "4m 12s"] && textRuns("v15-site").map(\.digits) == [false, true, false]
+      && textRuns("cart").map(\.text) == ["cart"] && textRuns("").isEmpty, "\(textRuns("DONE · 4m 12s")) \(textRuns("v15-site"))")
+
 exit(failures == 0 ? 0 : 1)
