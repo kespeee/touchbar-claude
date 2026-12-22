@@ -7,7 +7,7 @@ A little pixel Claude in your menu bar that shows what Claude Code is doing, and
 This is a fork of [nokzon/touchbar-claude](https://github.com/nokzon/touchbar-claude), the Touch Bar original. It adds:
 
 - **[Menu bar bubbles](#bubbles):** a speech bubble when a session asks a question, needs your OK, or finishes a long turn. Click it to jump to that session's tab.
-- **[A session list](#session-list):** click the mascot to see every session, most urgent first, and jump to any of them.
+- **[A session panel](#session-list):** click the mascot to see which sessions need you, which are finished and which are still running, and jump to any of them.
 - **[Ghostty and Warp](#terminals)**, next to Terminal and iTerm2.
 
 So it's useful on any Mac, Touch Bar or not. [Install it](#install) in a minute.
@@ -104,7 +104,7 @@ If you use your own status line, see [Already have a status line?](#already-have
 - **NEEDS YOUR OK · "Hey! *project* wants to run something"**: a permission prompt is waiting.
 - **DONE · 4m 12s · "Ta-da! *project* is finished"**: a turn that took 20 seconds or more has finished, with Claude's last message.
 
-Bubbles say what's going on but never take focus. Click one to jump to its session; in Terminal, iTerm2, Ghostty and Warp that means the right tab. A bubble names the session: the project, plus the name you gave it with `/rename` (`stuff · afisha-proto`). No bubble appears when you're already looking at that session. In Terminal, iTerm2 and Ghostty that means its own tab is in front, so a session waiting in a background tab still gets a bubble. (The first time, macOS asks to let the app control the terminal; if you say no, any tab of the front terminal counts as looking.) Warp can't say which tab is in front, so while Warp is the front app its sessions stay quiet. They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the mascot's menu.
+Bubbles say what's going on but never take focus. Click one to jump to its session; in Terminal, iTerm2, Ghostty and Warp that means the right tab. A bubble names the session: the project, plus the name you gave it with `/rename` (`stuff · afisha-proto`). No bubble appears when you're already looking at that session. In Terminal, iTerm2 and Ghostty that means its own tab is in front, so a session waiting in a background tab still gets a bubble. (The first time, macOS asks to let the app control the terminal; if you say no, any tab of the front terminal counts as looking.) Warp can't say which tab is in front, so while Warp is the front app its sessions stay quiet. They close by themselves after 6 seconds. When several sessions speak up, the bubbles stack behind the newest one; hover the stack to see them all, and they wait while you do. Cream in Light Mode, night in Dark Mode, and just a fade with Reduce Motion. Turn them off with **Show bubbles** in the panel's Settings.
 
 ### Session list
 
@@ -119,7 +119,9 @@ Bubbles say what's going on but never take focus. Click one to jump to its sessi
  ◯  alish                        Idle · 1h
 ```
 
-Requests come first, longest-waiting on top, then finished turns, then sessions at work, then idle ones. The dots match the bubbles: amber needs your OK, blue has a question, green is done. A finished session counts as idle after 30 minutes, and one interrupted mid-work (Esc) after 20. Click a row, or press ⌘1–⌘9 while the menu is open, to jump to that session (and its tab in Terminal, iTerm2, Ghostty and Warp). Times tick while the menu is open, and rows keep their place until you open it again. Sessions whose Claude process has ended are left out. With more than 8 sessions, the idle ones fold into an **idle sessions** submenu at the bottom. The Touch Bar options live in the **Touch Bar** submenu.
+Click the mascot to open the panel; click anywhere else, press Esc or click the mascot again to close it. Requests come first, longest-waiting on top, with what Claude is asking. Then finished turns with Claude's last message: they stay until you press **Got it** (you can undo that for 5 seconds), send a new prompt or close the session. Then sessions at work, and a line that unfolds the idle ones. Click a row, or press 1–9, to jump to that session (and its tab in Terminal, iTerm2, Ghostty and Warp). The number beside the mascot is how many sessions need you. Bubbles hold back while the panel is open. A session interrupted mid-work (Esc) counts as idle after 20 minutes, and sessions whose Claude process has ended are left out. **Settings** has the bubbles switch, the Touch Bar options and **Show done sessions again**.
+
+The panel needs macOS 14. On older systems a plain menu lists the sessions instead.
 
 ### Terminals
 
@@ -174,8 +176,8 @@ You only need to install once. After that:
 
 - **Start it** (for example after restarting your Mac): `open "build/Touchbar Claude.app"`
 - **After changing the code:** `./build.sh`, then quit Touchbar Claude from its menu bar icon and open it again
-- **Preview an animation:** menu bar icon → Touch Bar → Preview animation
-- **Stop it:** menu bar icon → Quit Touchbar Claude
+- **Preview an animation:** menu bar icon → Settings → Touch Bar → Preview animation
+- **Stop it:** menu bar icon → Settings → Quit Touchbar Claude
 
 <br>
 

@@ -96,7 +96,11 @@ final class StatusModel {
             guard let s = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let parts = s.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 4).map(String.init)
             guard parts.count >= 4, let since = Double(parts[1]), let ws = Double(parts[2]), let up = Double(parts[3]) else { continue }
-            if now - up > 12 * 3600 { removeSessionFiles(root: dir.deletingLastPathComponent(), id: f); continue }   // abandoned session
+            let age = now - up
+            if !keepSession(age: age, claudeRunning: age > 12 * 3600 && claudeRuns(sessionId: f)) {
+                removeSessionFiles(root: dir.deletingLastPathComponent(), id: f)
+                continue
+            }
             var state = parts[0]
             // Esc on a question, or a denied prompt, sends no hook event: look for it in the transcript.
             if state == "waiting", let tail = transcriptTail(sessionId: f), waitCancelled(transcriptTail: tail, since: since) {
@@ -250,8 +254,9 @@ final class StatusModel {
         return names[sid] ?? ""
     }
 
-    private func metaLines(_ sid: String) -> [String] {
-        let meta = Self.dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
+    private func metaLines(_ sid: String) -> [String] { Self.metaLines(sid) }
+    private static func metaLines(_ sid: String) -> [String] {
+        let meta = dir.deletingLastPathComponent().appendingPathComponent("meta/\(sid)")
         return (try? String(contentsOf: meta, encoding: .utf8))?.components(separatedBy: "\n") ?? []
     }
 
@@ -270,13 +275,24 @@ final class StatusModel {
     /// False once the session's Claude process (the first pid the hook recorded) is gone; true if unknown.
     /// Claude Code doesn't always remove its session file, so ended sessions would otherwise linger.
     func isAlive(sessionId sid: String) -> Bool {
+        sessionAlive(chain: Self.pids(sid), process: Self.processPath)
+    }
+
+    /// Stricter than isAlive: a Claude process of this session is certainly still there.
+    private static func claudeRuns(sessionId sid: String) -> Bool {
+        pids(sid).contains { processPath($0).map(isClaudeCLI) ?? false }
+    }
+
+    private static func pids(_ sid: String) -> [pid_t] {
         let lines = metaLines(sid)
-        let chain = (lines.count > 3 ? lines[3] : "").split(separator: " ").compactMap { pid_t($0) }
-        return sessionAlive(chain: chain) { pid in
-            guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
-            var buf = [CChar](repeating: 0, count: 4096)
-            return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
-        }
+        return (lines.count > 3 ? lines[3] : "").split(separator: " ").compactMap { pid_t($0) }
+    }
+
+    /// The executable of a running process ("" if it can't be read), or nil if there's no such process.
+    private static func processPath(_ pid: pid_t) -> String? {
+        guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
+        var buf = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
     }
 
     /// Project name the hook recorded for this session, or "" if unknown.
@@ -445,6 +461,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     var timer: Timer?
     let tracker = NeedTracker()
     var bubbles: BubbleController!
+    /// The panel under the mascot (PanelController); nil before macOS 14, where a plain menu lists the sessions.
+    private var panel: AnyObject?
+    private let store = PanelStore()
+    private let cleared = ClearedMarks(file: StatusModel.dir.deletingLastPathComponent().appendingPathComponent("cleared.json"))
+    private let settings = NSMenu()
 
     /// Pop a speech bubble under the menu bar mascot when a session asks a question or needs permission.
     var showBubbles: Bool {
@@ -526,7 +547,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         PixelFont.register()
         setupMenuBar()
         bubbles = BubbleController(statusItem: statusItem)
-        model.onPoll = { [weak self] in self?.checkNeeds() }
+        if #available(macOS 14.0, *) { setupPanel() }
+        model.onPoll = { [weak self] in
+            self?.checkNeeds()
+            self?.updateCount()
+        }
 
         model.onMoodChange = { [weak self] m in
             guard let self, !self.steppedAside else { return }
@@ -580,15 +605,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = Self.menuIcon(model.scene())
-        let menu = NSMenu()
+        let menu = settings
         menu.delegate = self
         // The session rows go right under this header; menuWillOpen fills them in.
-        if #available(macOS 14.0, *) {
-            menu.addItem(.sectionHeader(title: "Sessions"))
-        } else {
+        // From macOS 14 the panel lists them, and this menu is its Settings.
+        let usesPanel: Bool
+        if #available(macOS 14.0, *) { usesPanel = true } else { usesPanel = false }
+        if !usesPanel {
             menu.addItem(withTitle: "Sessions", action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(.separator())
         }
-        menu.addItem(.separator())
         let bubbleItem = menu.addItem(withTitle: "Show bubbles", action: #selector(toggleBubbles(_:)), keyEquivalent: "")
         bubbleItem.target = self
         bubbleItem.state = showBubbles ? .on : .off
@@ -613,9 +639,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
         tb.setSubmenu(previewMenu, for: tb.addItem(withTitle: "Preview animation", action: nil, keyEquivalent: ""))
         menu.setSubmenu(tb, for: menu.addItem(withTitle: "Touch Bar", action: nil, keyEquivalent: ""))
+        if usesPanel {
+            menu.addItem(withTitle: "Show done sessions again", action: #selector(showDoneAgain), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Touchbar Claude", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        statusItem.menu = menu
+        if !usesPanel { statusItem.menu = menu }
+    }
+
+    // MARK: Panel
+
+    @available(macOS 14.0, *)
+    private func setupPanel() {
+        let p = PanelController(store: store) { [weak self] in self?.bubbles.anchor(clicked: true) ?? (0, nil, 0, 0) }
+        p.onRefresh = { [weak self] in self?.refreshPanel() }
+        store.onOpen = { [weak self, weak p] id in
+            p?.close()
+            self?.model.activate(sessionId: id)
+        }
+        store.onClear = { [weak self] row in
+            guard let self else { return }
+            self.cleared.clear(row.id, since: row.since)
+            self.store.undo = row
+            self.refreshPanel()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                if self?.store.undo == row { self?.store.undo = nil }
+            }
+        }
+        store.onUndo = { [weak self] in
+            guard let self, let row = self.store.undo else { return }
+            self.cleared.unclear(row.id)
+            self.store.undo = nil
+            self.refreshPanel()
+        }
+        store.onDismiss = { [weak p] in p?.close() }
+        store.onSettings = { [weak self] in
+            self?.settings.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+        panel = p
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePanel)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])   // opens on press, like a menu
+    }
+
+    @objc private func togglePanel() {
+        guard #available(macOS 14.0, *), let p = panel as? PanelController else { return }
+        if p.isOpen { p.close(); return }
+        model.tick()
+        cleared.keepOnly(Set(model.sessions.map(\.id)))
+        panelNames = [:]   // names come from the transcript tail: read once per opening
+        store.undo = nil
+        refreshPanel()
+        bubbles.dismissAll()
+        p.open()
+    }
+
+    private var panelOpen: Bool {
+        if #available(macOS 14.0, *) { return (panel as? PanelController)?.isOpen ?? false }
+        return false
+    }
+
+    @objc private func showDoneAgain() {
+        cleared.reset()
+        store.undo = nil
+        refreshPanel()
+    }
+
+    private var panelNames: [String: String] = [:]
+
+    private func refreshPanel() {
+        let inputs = model.sessions.filter { model.isAlive(sessionId: $0.id) }.map { s -> PanelInput in
+            if panelNames[s.id] == nil { panelNames[s.id] = model.sessionName(sessionId: s.id) }
+            return PanelInput(id: s.id, name: panelNames[s.id] ?? "", project: model.project(sessionId: s.id), state: s.state, tool: s.tool,
+                              since: s.since, workStart: s.workStart, updated: s.updated, note: model.note(sessionId: s.id))
+        }
+        let new = panelModel(inputs, now: Date().timeIntervalSince1970, cleared: cleared.marks)
+        if new != store.model { store.model = new }
+    }
+
+    /// How many sessions need you, beside the mascot; nothing when none do.
+    private func updateCount() {
+        guard panel != nil, let button = statusItem.button else { return }
+        let n = model.waiting.filter { model.isAlive(sessionId: $0.id) }.count
+        let title = n > 0 ? "\(n)" : ""
+        guard button.title != title else { return }
+        button.imagePosition = n > 0 ? .imageLeft : .imageOnly
+        button.title = title
+        button.setAccessibilityLabel(n > 0 ? "Touchbar Claude, \(n) need you" : "Touchbar Claude")
     }
 
     // MARK: Session list
@@ -739,7 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let snaps = model.sessions.map { SessionSnapshot(id: $0.id, state: $0.state, since: $0.since, workStart: $0.workStart, tool: $0.tool) }
         let (new, cleared) = tracker.update(snaps)
         cleared.forEach { bubbles?.dismiss(sessionId: $0) }
-        guard showBubbles, let bubbles else { return }
+        guard showBubbles, !panelOpen, let bubbles else { return }   // the panel already shows it, in the same spot
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for e in new {
             // Already looking at that very session (its app is in front and, in a terminal, its tab): stay quiet.

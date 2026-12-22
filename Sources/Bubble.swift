@@ -20,17 +20,31 @@ enum PixelFont {
         if let f = NSFont(descriptor: d, size: size), f.familyName == "Pixelify Sans" { return f }
         return .systemFont(ofSize: size, weight: .bold)
     }
+
+    /// The face for one of textRuns' runs: numbers in the system font, a touch smaller to match its height.
+    static func face(_ size: CGFloat, digits: Bool) -> NSFont {
+        digits ? .monospacedDigitSystemFont(ofSize: size - 1, weight: .bold) : bold(size)
+    }
+
+    /// Text in Pixelify Sans, with its numbers in the system font.
+    static func text(_ s: String, size: CGFloat, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for run in textRuns(s) {
+            out.append(NSAttributedString(string: run.text, attributes: attributes.merging([.font: face(size, digits: run.digits)]) { $1 }))
+        }
+        return out
+    }
 }
 
 // MARK: - Look
 
-private func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
+func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
             blue: CGFloat(v & 0xFF) / 255, alpha: a)
 }
 
 /// Cream dialog (light) or night dialog (dark), picked from the bubble's effective appearance.
-private struct Palette {
+struct Palette {
     let fill, outline, ink, highlight, detail: NSColor
     static let cream = Palette(fill: hex(0xFFF7EC), outline: hex(0x2A1E18), ink: hex(0x2A1E18),
                                highlight: hex(0xC2552B), detail: hex(0x5C4A40))
@@ -51,7 +65,7 @@ func accent(_ kind: NeedKind) -> (tag: NSColor, tagInk: NSColor, mark: NSColor) 
 }
 
 /// Rectangle with stepped ("pixel") corners.
-private func pixelRect(_ r: NSRect, step s: CGFloat) -> NSBezierPath {
+func pixelRect(_ r: NSRect, step s: CGFloat) -> NSBezierPath {
     let p = NSBezierPath()
     let (x0, y0, x1, y1) = (r.minX, r.minY, r.maxX, r.maxY)
     let pts: [(CGFloat, CGFloat)] = [
@@ -83,11 +97,15 @@ private final class BubblePanel: NSPanel {
 }
 
 /// The dialog box, drawn by hand in flipped coordinates (origin top-left).
-private final class BubbleView: NSView {
+final class BubbleView: NSView {
     static let width: CGFloat = 308, tailH: CGFloat = 12, shadow: CGFloat = 4, line: CGFloat = 3
     static let pad: CGFloat = 16, tailRight: CGFloat = 20, tailW: CGFloat = 18
     /// Where the tail's tip sits, from the view's left edge: the bubble is placed so this is under the mascot.
     static let tipX: CGFloat = width - tailRight - 1.5
+
+    /// The tail's steps, from its top-left corner; the inside is drawn over the outline it crosses.
+    static let tailOuter: [(CGFloat, CGFloat)] = [(0, 15), (0, 12), (4, 12), (4, 9), (8, 9), (8, 6), (12, 6), (12, 3), (15, 3), (15, 0), (18, 0), (18, 15)]
+    static let tailInner: [(CGFloat, CGFloat)] = [(4, 15), (4, 12), (8, 12), (8, 9), (12, 9), (12, 6), (15, 6), (15, 15)]
 
     var onClick: (() -> Void)?
     var onHover: ((Bool) -> Void)?
@@ -125,11 +143,10 @@ private final class BubbleView: NSView {
     var preferredSize: NSSize { NSSize(width: Self.width + Self.shadow, height: Self.tailH + boxH + Self.shadow) }
 
     private func openerText(_ pal: Palette) -> NSAttributedString {
-        let font = PixelFont.bold(17)
         let para = NSMutableParagraphStyle(); para.lineHeightMultiple = 1.05
-        let s = NSMutableAttributedString(string: "\(copy.opener) ", attributes: [.font: font, .foregroundColor: pal.ink, .paragraphStyle: para])
-        s.append(NSAttributedString(string: copy.project, attributes: [.font: font, .foregroundColor: pal.highlight, .paragraphStyle: para]))
-        s.append(NSAttributedString(string: " \(copy.rest)", attributes: [.font: font, .foregroundColor: pal.ink, .paragraphStyle: para]))
+        let s = NSMutableAttributedString(string: "\(copy.opener) ", attributes: [.font: PixelFont.bold(17), .foregroundColor: pal.ink, .paragraphStyle: para])
+        s.append(PixelFont.text(copy.project, size: 17, attributes: [.foregroundColor: pal.highlight, .paragraphStyle: para]))
+        s.append(NSAttributedString(string: " \(copy.rest)", attributes: [.font: PixelFont.bold(17), .foregroundColor: pal.ink, .paragraphStyle: para]))
         return s
     }
 
@@ -143,7 +160,7 @@ private final class BubbleView: NSView {
 
     /// Box height is fixed by the full text, so typing never resizes the bubble.
     private func tagText() -> NSAttributedString {
-        NSAttributedString(string: copy.tag, attributes: [.font: PixelFont.bold(12), .foregroundColor: accent(kind).tagInk, .kern: 0.7])
+        PixelFont.text(copy.tag, size: 12, attributes: [.foregroundColor: accent(kind).tagInk, .kern: 0.7])
     }
 
     private func measure() {
@@ -185,19 +202,17 @@ private final class BubbleView: NSView {
         }
         let box = NSRect(x: 0, y: Self.tailH, width: Self.width, height: boxH)
         let tx = Self.width - Self.tailRight - Self.tailW
-        let tailOuter: [(CGFloat, CGFloat)] = [(0, 15), (0, 12), (4, 12), (4, 9), (8, 9), (8, 6), (12, 6), (12, 3), (15, 3), (15, 0), (18, 0), (18, 15)]
-        let tailInner: [(CGFloat, CGFloat)] = [(4, 15), (4, 12), (8, 12), (8, 9), (12, 9), (12, 6), (15, 6), (15, 15)]
 
         // Hard pixel shadow, then outline, fill, and the tail's inside over the outline it crosses.
         shade.setFill()
         pixelRect(box.offsetBy(dx: Self.shadow, dy: Self.shadow), step: 4).fill()
-        if showTail { polygon(tailOuter, dx: tx + Self.shadow, dy: Self.shadow).fill() }
+        if showTail { polygon(Self.tailOuter, dx: tx + Self.shadow, dy: Self.shadow).fill() }
         pal.outline.setFill()
-        if showTail { polygon(tailOuter, dx: tx, dy: 0).fill() }
+        if showTail { polygon(Self.tailOuter, dx: tx, dy: 0).fill() }
         pixelRect(box, step: 4).fill()
         pal.fill.setFill()
         pixelRect(box.insetBy(dx: Self.line, dy: Self.line), step: 4).fill()
-        if showTail { polygon(tailInner, dx: tx, dy: 0).fill() }
+        if showTail { polygon(Self.tailInner, dx: tx, dy: 0).fill() }
 
         // Tag, inset like the text below it.
         let a = accent(kind)
@@ -319,6 +334,9 @@ final class BubbleController {
         bubbles.filter { $0.sessionId == sessionId }.forEach { close($0) }
     }
 
+    /// Fades out every bubble (the panel opens in their place).
+    func dismissAll() { bubbles.forEach { close($0) } }
+
     /// Stepped, game-like scale + fade around the tail's tip.
     /// Clear room around each bubble inside its window, so the pop's overshoot (up to 106%) isn't cut
     /// off at the window's edge. Mostly left and below: bubbles grow from the mascot, top right.
@@ -331,7 +349,7 @@ final class BubbleController {
     private func pop(_ view: BubbleView, in entering: Bool) {
         guard let layer = view.layer, let window = view.window else { return }
         // Scale around the mascot's spot on the menu bar, wherever this bubble sits in the stack.
-        let (top, iconX, _) = anchor()
+        let (top, iconX, _, _) = anchor()
         let bubbleOnScreen = window.convertToScreen(view.convert(view.bounds, to: nil))
         let tip = scalePivot(window: bubbleOnScreen, iconX: iconX, barBottom: top, fallbackX: BubbleView.tipX,
                              flipped: layer.superlayer?.isGeometryFlipped ?? false)
@@ -409,26 +427,30 @@ final class BubbleController {
 
     /// Where the stack hangs from: the mascot's bottom-centre, or (icon hidden behind the notch or a
     /// fullscreen app) the top-right of the screen with the mouse. `tipX` nil = no icon to point at.
-    private func anchor() -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat) {
+    /// `clicked`: the icon was just clicked, so it's on screen whatever its window reports.
+    func anchor(clicked: Bool = false) -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat, bottom: CGFloat) {
         if let button = statusItem.button, let win = button.window,
-           win.occlusionState.contains(.visible), let screen = win.screen {
+           clicked || win.occlusionState.contains(.visible), let screen = win.screen {
             let r = win.convertToScreen(button.convert(button.bounds, to: nil))
             if screen.frame.intersects(r) {
                 // Hang from the menu bar's bottom edge right under the mascot (the tail starts at the bar,
                 // not behind it). With an auto-hiding menu bar there's no edge to use: the icon's bottom.
                 let barBottom = screen.visibleFrame.maxY < screen.frame.maxY ? screen.visibleFrame.maxY : r.minY
-                return (barBottom, r.midX, screen.visibleFrame.maxX - 4)
+                // The mascot's own centre: a count may sit beside it.
+                let icon = (button.cell as? NSButtonCell)?.imageRect(forBounds: button.bounds) ?? button.bounds
+                let tipX = win.convertToScreen(button.convert(icon, to: nil)).midX
+                return (barBottom, tipX, screen.visibleFrame.maxX - 4, screen.visibleFrame.minY)
             }
         }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
-        return (screen.visibleFrame.maxY - 8, nil, screen.visibleFrame.maxX - 12)
+        return (screen.visibleFrame.maxY - 8, nil, screen.visibleFrame.maxX - 12, screen.visibleFrame.minY)
     }
 
     /// `placeNow`: a bubble that has just been created. It is put straight into its slot (it pops in
     /// there), never animated from where its window happened to start.
     private func layoutAll(animated: Bool = false, placeNow: Bubble? = nil) {
-        let (top, tipX, rightEdge) = anchor()
+        let (top, tipX, rightEdge, _) = anchor()
         let width = BubbleView.width + BubbleView.shadow
         // Right-align the stack so the front bubble's tail tip sits under the mascot (kept on screen).
         let minX = min((tipX.map { $0 - BubbleView.tipX }) ?? (rightEdge - width), rightEdge - width)
