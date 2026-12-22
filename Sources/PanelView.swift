@@ -7,6 +7,8 @@ import SwiftUI
 /// What the panel shows. AppDelegate fills it in; the view only draws it.
 final class PanelStore: ObservableObject {
     @Published var model = PanelModel()
+    @Published var limits: PlanLimits?     // nil: none reported (an API key, or no reply yet)
+    @Published var now = 0.0               // when the panel was last refreshed
     @Published var undo: PanelRow?         // the row just marked "Got it", while Undo is offered
     @Published var showIdle = false
     @Published var showTail = true
@@ -70,6 +72,7 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let l = store.limits { limits(l); rule }
             // The list scrolls only when it's taller than the screen; the footer always stays.
             ViewThatFits(in: .vertical) {
                 groups
@@ -104,6 +107,47 @@ struct PanelView: View {
     }
 
     private var rule: some View { ink.opacity(0.14).frame(height: 2) }
+
+    // MARK: Limits
+
+    private func limits(_ l: PlanLimits) -> some View {
+        HStack(alignment: .top, spacing: 18) {
+            if let w = l.five { window("5-hour", w) }
+            if let w = l.week { window("Weekly", w) }
+        }
+        .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
+    }
+
+    /// A health bar: what's left is filled, in whole blocks.
+    private func window(_ name: String, _ w: PlanWindow) -> some View {
+        let left = w.left(now: store.now), blocks = 14
+        let on = left == 0 ? 0 : max(1, Int((Double(left) / 100 * Double(blocks)).rounded()))
+        let low = Color(nsColor: hex(scheme == .dark ? 0xF0705F : 0xC93A2B))
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(name).foregroundStyle(ink)
+                Spacer()
+                Text("\(left)%").monospacedDigit().foregroundStyle(left < 15 ? low : Color(nsColor: pal.highlight))
+            }.font(.system(size: 13, weight: .bold))
+            HStack(spacing: 2) {
+                ForEach(0..<blocks, id: \.self) { i in
+                    Rectangle().fill(i < on ? (left < 15 ? low : Color(nsColor: hex(0xD97757))) : ink.opacity(0.14))
+                }
+            }.frame(height: 9)
+            Text(w.resets <= store.now ? "left, has reset" : "left, resets \(Self.resetTime(w.resets, now: store.now))")
+                .font(.system(size: 11)).foregroundStyle(detail)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "17:00" within a day, otherwise the weekday: "Sun".
+    static func resetTime(_ at: Double, now: Double) -> String {
+        let f = DateFormatter()
+        if at - now < 86400 { f.setLocalizedDateFormatFromTemplate("jmm") } else { f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE" }
+        return f.string(from: Date(timeIntervalSince1970: at))
+    }
+
+    // MARK: Sessions
 
     @ViewBuilder private var groups: some View {
         let m = store.model
@@ -223,6 +267,8 @@ struct PanelView: View {
                 Text("Marked done").foregroundStyle(detail)
                 Button("Undo") { store.onUndo() }.buttonStyle(.plain).fontWeight(.semibold)
                     .foregroundStyle(Color(nsColor: pal.highlight))
+            } else if let l = store.limits {
+                Text(limitsAge(at: l.at, now: store.now)).foregroundStyle(detail)
             }
             Spacer(minLength: 8)
             Button { store.onSettings() } label: {

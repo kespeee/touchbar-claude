@@ -466,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private let store = PanelStore()
     private let cleared = ClearedMarks(file: StatusModel.dir.deletingLastPathComponent().appendingPathComponent("cleared.json"))
     private let settings = NSMenu()
+    private let limits = LimitsReader(dir: StatusModel.dir.deletingLastPathComponent().appendingPathComponent("status"))
 
     /// Pop a speech bubble under the menu bar mascot when a session asks a question or needs permission.
     var showBubbles: Bool {
@@ -687,6 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if p.isOpen { p.close(); return }
         model.tick()
         cleared.keepOnly(Set(model.sessions.map(\.id)))
+        limits.cleanUp()
         panelNames = [:]   // names come from the transcript tail: read once per opening
         store.undo = nil
         refreshPanel()
@@ -713,8 +715,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             return PanelInput(id: s.id, name: panelNames[s.id] ?? "", project: model.project(sessionId: s.id), state: s.state, tool: s.tool,
                               since: s.since, workStart: s.workStart, updated: s.updated, note: model.note(sessionId: s.id))
         }
-        let new = panelModel(inputs, now: Date().timeIntervalSince1970, cleared: cleared.marks)
+        let now = Date().timeIntervalSince1970
+        let new = panelModel(inputs, now: now, cleared: cleared.marks)
         if new != store.model { store.model = new }
+        store.now = now
+        let plan = limits.read(now: now)
+        if plan != store.limits { store.limits = plan }
     }
 
     /// How many sessions need you, beside the mascot; nothing when none do.

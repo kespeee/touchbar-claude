@@ -335,4 +335,33 @@ check("keepOvernightDone", keepSession(age: 16 * 3600, claudeRunning: true) && !
 check("textRuns", textRuns("DONE · 4m 12s").map(\.text) == ["DONE · ", "4m 12s"] && textRuns("v15-site").map(\.digits) == [false, true, false]
       && textRuns("cart").map(\.text) == ["cart"] && textRuns("").isEmpty, "\(textRuns("DONE · 4m 12s")) \(textRuns("v15-site"))")
 
+// Plan limits
+do {
+    func f(_ five: (Double, Double)?, _ week: (Double, Double)?, at: Double) -> LimitFile {
+        LimitFile(five: five.map { PlanWindow(used: $0.0, resets: $0.1) }, week: week.map { PlanWindow(used: $0.0, resets: $0.1) }, at: at)
+    }
+    let now = 10_000.0, r = 20_000.0
+    check("limitsNone", mergeLimits([], now: now) == nil && mergeLimits([f(nil, nil, at: 5)], now: now) == nil)
+    // A quiet session's old numbers lose, even though its file is newer.
+    let a = mergeLimits([f((30, r), (60, 90_000), at: 9_900), f((55, r), (61, 90_000), at: 9_500)], now: now)
+    check("limitsHighestInWindow", a?.five == PlanWindow(used: 55, resets: r) && a?.week?.used == 61 && a?.at == 9_500, "\(String(describing: a))")
+    let b = mergeLimits([f((99, 9_000), nil, at: 8_000), f((4, r), nil, at: 9_000)], now: now)
+    check("limitsNewestWindow", b?.five == PlanWindow(used: 4, resets: r) && b?.week == nil, "\(String(describing: b))")
+    let c = mergeLimits([f((40, r), nil, at: 9_000), f((41, r - 30), nil, at: 9_100)], now: now)
+    check("limitsResetJitterIsSameWindow", c?.five?.used == 41, "\(String(describing: c))")
+    check("limitsLeft", PlanWindow(used: 32.4, resets: r).left(now: now) == 68 && PlanWindow(used: 99.7, resets: r).left(now: now) == 1
+          && PlanWindow(used: 100, resets: r).left(now: now) == 0 && PlanWindow(used: 100, resets: 9_999).left(now: now) == 100)
+    check("limitsAge", limitsAge(at: now - 20, now: now) == "Limits from just now" && limitsAge(at: now - 125, now: now) == "Limits from 2m ago")
+    let json = #"{"session_id":"s","transcript_path":"/t.jsonl","rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1738425600},"seven_day":{"used_percentage":41,"resets_at":1738857600}}}"#
+    let p = parseLimits(Data(json.utf8))
+    check("limitsParse", p?.five == PlanWindow(used: 23.5, resets: 1738425600) && p?.week?.used == 41 && p?.transcript == "/t.jsonl")
+    check("limitsParseWithout", parseLimits(Data(#"{"session_id":"s"}"#.utf8)) == nil && parseLimits(Data("{".utf8)) == nil)
+    let tail = #"""
+    ut off","timestamp":"2026-12-22T10:00:00.000Z"}
+    {"type":"assistant","isSidechain":false,"timestamp":"2026-12-22T11:00:00.500Z","message":{}}
+    {"type":"user","timestamp":"2026-12-22T12:00:00.000Z"}
+    """#
+    check("limitsReplyTime", lastReplyTime(in: tail) == 1_797_937_200.5 && lastReplyTime(in: "x") == nil, "\(String(describing: lastReplyTime(in: tail)))")
+}
+
 exit(failures == 0 ? 0 : 1)

@@ -125,3 +125,76 @@ func textRuns(_ s: String) -> [(text: String, digits: Bool)] {
     if rest < s.endIndex { out.append((String(s[rest...]), false)) }
     return out
 }
+
+// MARK: Plan limits
+
+/// One usage window of the plan, as Claude Code reports it.
+struct PlanWindow: Equatable {
+    let used: Double      // percent
+    let resets: Double    // unix time
+
+    /// Whole percent left. Never shows 0 before it's really used up; full again once the window has reset.
+    func left(now: Double) -> Int {
+        if resets <= now { return 100 }
+        return used >= 100 ? 0 : min(100, max(1, Int((100 - used).rounded())))
+    }
+}
+
+/// The numbers one session last saved. `at`: when the reply that brought them came in.
+struct LimitFile: Equatable {
+    var five: PlanWindow?
+    var week: PlanWindow?
+    var at: Double
+    var transcript = ""
+}
+
+struct PlanLimits: Equatable {
+    let five: PlanWindow?
+    let week: PlanWindow?
+    let at: Double
+}
+
+/// Limits count for the whole account, but every session saves the numbers it last saw, and a quiet one can
+/// save old numbers again. So: the newest window, and the highest use seen in it (use only goes up).
+func mergeLimits(_ files: [LimitFile], now: Double) -> PlanLimits? {
+    var at = 0.0
+    func pick(_ key: KeyPath<LimitFile, PlanWindow?>) -> PlanWindow? {
+        let seen = files.compactMap { f in f[keyPath: key].map { (window: $0, at: f.at) } }
+        guard let newest = seen.map(\.window.resets).max() else { return nil }
+        // Reset times can differ by moments between replies; windows are hours apart.
+        let same = seen.filter { newest - $0.window.resets < 600 }
+        guard let best = same.max(by: { ($0.window.used, $0.at) < ($1.window.used, $1.at) }) else { return nil }
+        at = max(at, best.at)
+        return best.window
+    }
+    let five = pick(\.five), week = pick(\.week)
+    return five == nil && week == nil ? nil : PlanLimits(five: five, week: week, at: at)
+}
+
+/// Reads the limits from what Claude Code passes to a status line; nil if there are none in it.
+func parseLimits(_ data: Data) -> LimitFile? {
+    guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let rl = o["rate_limits"] as? [String: Any] else { return nil }
+    func window(_ key: String) -> PlanWindow? {
+        guard let w = rl[key] as? [String: Any], let used = (w["used_percentage"] as? NSNumber)?.doubleValue,
+              let resets = (w["resets_at"] as? NSNumber)?.doubleValue else { return nil }
+        return PlanWindow(used: used, resets: resets)
+    }
+    let f = LimitFile(five: window("five_hour"), week: window("seven_day"), at: 0, transcript: o["transcript_path"] as? String ?? "")
+    return f.five == nil && f.week == nil ? nil : f
+}
+
+/// When Claude last replied, from the end of a transcript.
+func lastReplyTime(in tail: String) -> Double? {
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    for line in tail.split(separator: "\n").reversed() where line.contains("\"assistant\"") {
+        guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], o["type"] as? String == "assistant",
+              let at = (o["timestamp"] as? String).flatMap(iso.date(from:)) else { continue }
+        return at.timeIntervalSince1970
+    }
+    return nil
+}
+
+func limitsAge(at: Double, now: Double) -> String {
+    now - at < 60 ? "Limits from just now" : "Limits from \(shortDuration(now - at)) ago"
+}
