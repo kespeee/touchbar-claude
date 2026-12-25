@@ -657,7 +657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     @available(macOS 14.0, *)
     private func setupPanel() {
-        let p = PanelController(store: store) { [weak self] in self?.bubbles.anchor(clicked: true) ?? (0, nil, 0, 0) }
+        let p = PanelController(store: store) { [bubbles] in bubbles!.anchor(clicked: true) }
         p.onRefresh = { [weak self] in self?.refreshPanel() }
         store.onOpen = { [weak self, weak p] id in
             p?.close()

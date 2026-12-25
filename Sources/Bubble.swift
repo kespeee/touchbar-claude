@@ -266,6 +266,7 @@ final class BubbleController {
     /// Bubbles the pointer is over. Any → the stack is fanned out and every hold timer is paused.
     private var hovered = Set<ObjectIdentifier>()
     private var expanded = false
+    private var spot: HangSpot?   // where the stack was last placed
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     init(statusItem: NSStatusItem) { self.statusItem = statusItem }
@@ -350,9 +351,10 @@ final class BubbleController {
     private func pop(_ view: BubbleView, in entering: Bool) {
         guard let layer = view.layer, let window = view.window else { return }
         // Scale around the mascot's spot on the menu bar, wherever this bubble sits in the stack.
-        let (top, iconX, _, _) = anchor()
+        // Where it was placed, not where the mascot is now: you may have moved to another screen since.
+        guard let spot else { return }
         let bubbleOnScreen = window.convertToScreen(view.convert(view.bounds, to: nil))
-        let tip = scalePivot(window: bubbleOnScreen, iconX: iconX, barBottom: top, fallbackX: BubbleView.tipX,
+        let tip = scalePivot(window: bubbleOnScreen, iconX: spot.x, barBottom: spot.top, fallbackX: BubbleView.tipX,
                              flipped: layer.superlayer?.isGeometryFlipped ?? false)
         // The transform runs in the superlayer's space (the window's host view: y up, origin bottom-left).
         // The bubble view's own layer is flipped, but that only affects what it draws, not this transform.
@@ -426,39 +428,47 @@ final class BubbleController {
         if hovered.isEmpty && expanded { collapseIfLeft() } else { layoutAll(animated: animated) }
     }
 
-    /// Where the stack hangs from: the mascot's bottom-centre, or (icon hidden behind the notch or a
-    /// fullscreen app) the top-right of the screen with the mouse. `tipX` nil = no icon to point at.
+    /// Where the stack hangs from right now: under the mascot, on the screen you're working on.
     /// `clicked`: the icon was just clicked, so it's on screen whatever its window reports.
-    func anchor(clicked: Bool = false) -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat, bottom: CGFloat) {
-        if let button = statusItem.button, let win = button.window,
-           clicked || win.occlusionState.contains(.visible), let screen = win.screen {
-            let r = win.convertToScreen(button.convert(button.bounds, to: nil))
-            if screen.frame.intersects(r) {
-                // Hang from the menu bar's bottom edge right under the mascot (the tail starts at the bar,
-                // not behind it). With an auto-hiding menu bar there's no edge to use: the icon's bottom.
-                let barBottom = screen.visibleFrame.maxY < screen.frame.maxY ? screen.visibleFrame.maxY : r.minY
-                // The mascot's own centre: a count may sit beside it.
-                let icon = (button.cell as? NSButtonCell)?.imageRect(forBounds: button.bounds) ?? button.bounds
-                let tipX = win.convertToScreen(button.convert(icon, to: nil)).midX
-                return (barBottom, tipX, screen.visibleFrame.maxX - 4, screen.visibleFrame.minY)
-            }
+    func anchor(clicked: Bool = false) -> HangSpot {
+        func box(_ s: NSScreen) -> ScreenBox {
+            var notch: ClosedRange<CGFloat>?
+            if #available(macOS 12.0, *), let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea, l.maxX <= r.minX { notch = l.maxX...r.minX }
+            return ScreenBox(frame: s.frame, visible: s.visibleFrame, notch: notch)
         }
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
-        return (screen.visibleFrame.maxY - 8, nil, screen.visibleFrame.maxX - 12, screen.visibleFrame.minY)
+        let win = statusItem.button?.window
+        // NSScreen.main is the screen with the window you're typing in, not the primary one.
+        let active = (clicked ? win?.screen : nil) ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let button = statusItem.button, let win, let screen = win.screen else {
+            return hangSpot(iconX: nil, iconScreen: nil, iconVisible: false, active: box(active))
+        }
+        // The mascot's own centre: a count may sit beside it.
+        let icon = (button.cell as? NSButtonCell)?.imageRect(forBounds: button.bounds) ?? button.bounds
+        let r = win.convertToScreen(button.convert(icon, to: nil))
+        return hangSpot(iconX: r.midX, iconBottom: win.convertToScreen(button.convert(button.bounds, to: nil)).minY, iconScreen: box(screen),
+                        iconVisible: clicked || Self.showsMenuBar(active), active: box(active))
+    }
+
+    /// Not the icon window's occlusionState: with two displays it says "hidden" for icons in plain sight.
+    private static func showsMenuBar(_ screen: NSScreen) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let bars = windows.filter { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow)) }
+            .compactMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
+        return menuBarShown(on: screen.frame, primaryHeight: NSScreen.screens[0].frame.height, bars: bars)
     }
 
     /// `placeNow`: a bubble that has just been created. It is put straight into its slot (it pops in
     /// there), never animated from where its window happened to start.
     private func layoutAll(animated: Bool = false, placeNow: Bubble? = nil) {
-        let (top, tipX, rightEdge, _) = anchor()
+        let spot = anchor()
+        self.spot = spot
         let width = BubbleView.width + BubbleView.shadow
         // Right-align the stack so the front bubble's tail tip sits under the mascot (kept on screen).
-        let minX = min((tipX.map { $0 - BubbleView.tipX }) ?? (rightEdge - width), rightEdge - width)
+        let minX = min((spot.x.map { $0 - BubbleView.tipX }) ?? (spot.rightEdge - width), spot.rightEdge - width)
         let live = Array(bubbles.filter { !$0.closing }.reversed())   // newest first
         let sizes = live.map { BubbleSize(width: $0.view.preferredSize.width, height: $0.view.preferredSize.height, box: $0.view.boxH) }
-        let slots = stackLayout(sizes, minX: minX, top: top, expanded: expanded, tailH: BubbleView.tailH,
-                                shadow: BubbleView.shadow, gap: Self.gap, hasTail: tipX != nil)
+        let slots = stackLayout(sizes, minX: minX, top: spot.top, expanded: expanded, tailH: BubbleView.tailH,
+                                shadow: BubbleView.shadow, gap: Self.gap, hasTail: spot.hasTail)
         for (b, slot) in zip(live, slots) {
             b.view.tucked = slot.tucked
             b.view.showTail = slot.tail

@@ -182,6 +182,44 @@ func scalePivot(window: CGRect, iconX: CGFloat?, barBottom: CGFloat, fallbackX: 
     return CGPoint(x: x, y: flipped ? -above : window.height + above)
 }
 
+/// A screen, as far as placing bubbles goes (screen coordinates, y up).
+struct ScreenBox: Equatable {
+    let frame: CGRect
+    let visible: CGRect                  // without the menu bar and the Dock
+    let notch: ClosedRange<CGFloat>?     // the camera housing, left to right
+}
+
+/// Where the bubbles and the panel hang from. `x`: the mascot's centre, nil when its place isn't known
+/// (they go to the right edge). `hasTail`: the mascot is there to point at.
+struct HangSpot: Equatable {
+    var top: CGFloat, x: CGFloat?, hasTail: Bool, rightEdge: CGFloat, bottom: CGFloat
+}
+
+/// Whether `screen` shows its menu bar now (a full-screen app hides it). `bars`: the menu bar windows on
+/// screen, in window-list coordinates: y down from the top of the primary screen.
+func menuBarShown(on screen: CGRect, primaryHeight: CGFloat, bars: [CGRect]) -> Bool {
+    bars.contains { abs($0.minY - (primaryHeight - screen.maxY)) < 1 && abs($0.midX - screen.midX) < 1 }
+}
+
+/// Always on the `active` screen, under the mascot. A full-screen app hides the menu bar, but macOS still
+/// says where the mascot is, so the bubbles keep to that place, just without a tail. Behind the notch
+/// (too many icons) there's no place to keep to.
+func hangSpot(iconX: CGFloat?, iconBottom: CGFloat = 0, iconScreen: ScreenBox?, iconVisible: Bool, active: ScreenBox) -> HangSpot {
+    let v = active.visible
+    if iconVisible, let iconX, iconScreen == active, active.notch?.contains(iconX) != true {
+        // From the menu bar's bottom edge (the tail starts at the bar, not behind it). An auto-hiding
+        // menu bar has no edge to use: the icon's bottom.
+        return HangSpot(top: v.maxY < active.frame.maxY ? v.maxY : iconBottom, x: iconX, hasTail: true, rightEdge: v.maxX - 4, bottom: v.minY)
+    }
+    var x: CGFloat?
+    if let iconX, let iconScreen {
+        // Every screen's menu bar has the same icons, lined up from the right.
+        let here = active.frame.maxX - (iconScreen.frame.maxX - iconX)
+        if here > active.frame.minX, here < active.frame.maxX, active.notch?.contains(here) != true { x = here }
+    }
+    return HangSpot(top: v.maxY - 8, x: x, hasTail: false, rightEdge: v.maxX - 12, bottom: v.minY)
+}
+
 /// Whether the user cancelled a wait that began at `since` (seconds since 1970): pressed Esc on a
 /// question, or denied a permission prompt. No hook fires for either, but the transcript records a
 /// rejected tool result and "[Request interrupted by user ...]". Only the main conversation counts.

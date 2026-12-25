@@ -12,8 +12,7 @@ private final class KeyPanel: NSPanel {
 final class PanelController {
     let store: PanelStore
     private let panel: NSPanel
-    /// The menu bar's bottom edge, the mascot's centre (nil if hidden) and the rightmost edge to use.
-    private let anchor: () -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat, bottom: CGFloat)
+    private let anchor: () -> HangSpot
     private var monitors: [Any] = []
     private var refresh: Timer?
     private var held = false   // the Settings menu is open
@@ -24,7 +23,7 @@ final class PanelController {
     /// Closed a moment ago, by the same click that now reaches the mascot.
     var justClosed: Bool { CACurrentMediaTime() - closedAt < 0.25 }
 
-    init(store: PanelStore, anchor: @escaping () -> (top: CGFloat, tipX: CGFloat?, rightEdge: CGFloat, bottom: CGFloat)) {
+    init(store: PanelStore, anchor: @escaping () -> HangSpot) {
         self.store = store
         self.anchor = anchor
         panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -55,8 +54,8 @@ final class PanelController {
         guard !isOpen else { return }
         let a = anchor()
         let width = PanelView.totalWidth
-        let minX = min(a.tipX.map { $0 - PanelView.tipX } ?? (a.rightEdge - width), a.rightEdge - width)
-        store.showTail = a.tipX != nil
+        let minX = min(a.x.map { $0 - PanelView.tipX } ?? (a.rightEdge - width), a.rightEdge - width)
+        store.showTail = a.hasTail
         store.showIdle = false
         panel.setFrame(NSRect(x: minX, y: a.bottom, width: width, height: a.top - a.bottom), display: true)
         panel.orderFrontRegardless()

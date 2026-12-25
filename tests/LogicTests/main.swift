@@ -163,6 +163,36 @@ do {
     check("pivotNoIcon", noIcon == CGPoint(x: 289.5, y: 140), "\(noIcon)")
 }
 
+// Where the bubbles hang: on the active screen, at the mascot's place on its menu bar.
+do {
+    let laptop = ScreenBox(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 63, width: 1512, height: 886), notch: 662...850)
+    let ext = ScreenBox(frame: CGRect(x: -538, y: 982, width: 2560, height: 1440), visible: CGRect(x: -538, y: 982, width: 2560, height: 1410), notch: nil)
+    let shown = hangSpot(iconX: 1439, iconScreen: ext, iconVisible: true, active: ext)
+    check("hangUnderMascot", shown == HangSpot(top: 2392, x: 1439, hasTail: true, rightEdge: 2018, bottom: 982), "\(shown)")
+    // A full-screen app hides the menu bar: same place, nothing to point at.
+    let full = hangSpot(iconX: 1439, iconScreen: ext, iconVisible: false, active: ext)
+    check("hangFullScreenKeepsPlace", full == HangSpot(top: 2384, x: 1439, hasTail: false, rightEdge: 2010, bottom: 982), "\(full)")
+    // The icon is reported on the other screen: menu bars line up from the right.
+    let moved = hangSpot(iconX: 1439, iconScreen: ext, iconVisible: true, active: laptop)
+    check("hangFollowsActiveScreen", moved == HangSpot(top: 941, x: 929, hasTail: false, rightEdge: 1500, bottom: 63), "\(moved)")
+    // No icon, behind the notch, or off the screen: the active screen's corner.
+    let corner = HangSpot(top: 941, x: nil, hasTail: false, rightEdge: 1500, bottom: 63)
+    check("hangNoIcon", hangSpot(iconX: nil, iconScreen: nil, iconVisible: false, active: laptop) == corner)
+    check("hangBehindNotch", hangSpot(iconX: 700, iconScreen: laptop, iconVisible: false, active: laptop) == corner)
+    check("hangBehindNotchBarShown", hangSpot(iconX: 700, iconScreen: laptop, iconVisible: true, active: laptop) == corner)
+    check("hangOffScreen", hangSpot(iconX: -900, iconScreen: ext, iconVisible: false, active: laptop) == corner)
+}
+
+// Whether a screen shows its menu bar, from the menu bar windows (y down from the primary screen's top).
+do {
+    let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982), ext = CGRect(x: -538, y: 982, width: 2560, height: 1440)
+    let laptopBar = CGRect(x: 0, y: 0, width: 1512, height: 33), extBar = CGRect(x: -538, y: -1440, width: 2560, height: 30)
+    check("barOnBoth", menuBarShown(on: laptop, primaryHeight: 982, bars: [extBar, laptopBar]) && menuBarShown(on: ext, primaryHeight: 982, bars: [extBar, laptopBar]))
+    check("barHiddenByFullScreen", !menuBarShown(on: ext, primaryHeight: 982, bars: [laptopBar]))
+    check("barSlidOut", !menuBarShown(on: laptop, primaryHeight: 982, bars: [laptopBar.offsetBy(dx: 0, dy: -33)]))
+    check("barNone", !menuBarShown(on: laptop, primaryHeight: 982, bars: []))
+}
+
 // Detail text is cut at 140 visible characters, never inside an emoji, with "…" when cut.
 do {
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"   // one visible emoji, five code points
